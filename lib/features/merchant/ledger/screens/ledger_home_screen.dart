@@ -1,3 +1,4 @@
+import 'package:wissal/features/merchant/store/privacy.dart';
 import 'dart:async';
 import 'package:wissal/core/utils/ledger_money.dart';
 import 'ledger_center.dart';
@@ -279,6 +280,7 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen>
               onPressed: _showAddCustomerDialog,
               tooltip: 'إضافة عميل',
               icon: const Icon(Icons.person_add_alt_1_rounded)),
+          const PrivacyButton(),
           PopupMenuButton<String>(
               onSelected: (value) {
                 if (value == 'archive') {

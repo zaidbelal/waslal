@@ -4,6 +4,8 @@ import 'ledger_item.dart';
 class LedgerEntry {
   final String id;
   final String merchantId;
+  final String creator;
+  final String voidedBy;
   final String customerId;
   final String type; // 'debt' or 'payment'
   final double amount;
@@ -18,6 +20,8 @@ class LedgerEntry {
   const LedgerEntry({
     required this.id,
     required this.merchantId,
+    this.creator = '',
+    this.voidedBy = '',
     required this.customerId,
     required this.type,
     required this.amount,
@@ -54,6 +58,16 @@ class LedgerEntry {
     return LedgerEntry(
       id: id,
       merchantId: (map['merchant_id'] ?? '').toString(),
+      creator: map['actor_id'] == null
+          ? ''
+          : map['actor_id'] == map['merchant_id']
+              ? 'صاحب المتجر'
+              : (map['actor_name'] ?? 'عامل').toString(),
+      voidedBy: map['voided_by'] == null
+          ? ''
+          : map['voided_by'] == map['merchant_id']
+              ? 'صاحب المتجر'
+              : 'عامل',
       customerId: (map['customer_id'] ?? '').toString(),
       type: (map['type'] ?? 'debt').toString().toLowerCase(),
       amount: (map['amount'] as num?)?.toDouble() ?? 0.0,

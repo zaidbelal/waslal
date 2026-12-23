@@ -1,3 +1,5 @@
+import 'package:wissal/core/utils/firestore_feedback.dart';
+import 'package:wissal/features/merchant/products/services/live_catalog.dart';
 import 'package:wissal/core/services/pending_calls.dart';
 import 'package:wissal/core/utils/ledger_money.dart';
 import 'dart:async';
@@ -47,9 +49,12 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     super.initState();
     _prefillMerchantDetails();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      final changed = await _validateCartBeforeCheckout();
-      if (changed && mounted) {
-        _notifyCartModified();
+      if (!mounted || _isPlacingOrder) return;
+      try {
+        final changed = await _validateCartBeforeCheckout();
+        if (changed && mounted && !_isPlacingOrder) _notifyCartModified();
+      } catch (error) {
+        if (mounted) _showError(readFailure(error, 'أسعار السلة'));
       }
     });
   }
@@ -228,6 +233,7 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     });
     try {
       final cartChanged = await _validateCartBeforeCheckout();
+      if (!mounted) return;
       if (mounted && cartChanged) {
         setState(() => _isLoading = false);
       }
@@ -279,8 +285,8 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
         }
       }
       await _placeOrderInternal();
-    } catch (_) {
-      _showError('تعذر التحقق من أحدث الأسعار والمخزون، يرجى المحاولة مجدداً');
+    } catch (error) {
+      _showError(readFailure(error, 'الأسعار والمخزون'));
     } finally {
       _isLoading = false;
       if (mounted) {
@@ -291,51 +297,38 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
     }
   }
 
-  Future<bool> _validateCartBeforeCheckout() async {
+  Future<bool>? _pendingPriceCheck;
+
+  Future<bool> _validateCartBeforeCheckout() {
+    return _pendingPriceCheck ??=
+        _checkPrices().whenComplete(() => _pendingPriceCheck = null);
+  }
+
+  Future<bool> _checkPrices() async {
     final cart = ref.read(cartProvider);
     if (cart.isEmpty) return false;
-    try {
-      final hasNet = await ConnectivityHelper.hasActiveInternet();
-      if (!hasNet) return false;
-
-      final productIds = cart.values.map((e) => e.product.id).toSet().toList();
-      final chunks = <List<String>>[];
-      for (var i = 0; i < productIds.length; i += 30) {
-        chunks.add(productIds.sublist(
-            i, i + 30 > productIds.length ? productIds.length : i + 30));
-      }
-      final liveDocs = <Map<String, dynamic>>[];
-      final successfullyQueriedIds = <String>{};
-
-      await Future.wait(
-        chunks.map((chunk) async {
-          try {
-            final snap = await FirebaseFirestore.instance
-                .collection('products')
-                .where('public_catalog_ready', isEqualTo: true)
-                .where(FieldPath.documentId, whereIn: chunk)
-                .get(const GetOptions(source: Source.server))
-                .timeout(const Duration(seconds: 4));
-            liveDocs.addAll(snap.docs.map((d) => {'id': d.id, ...d.data()}));
-            successfullyQueriedIds.addAll(chunk);
-          } catch (_) {}
-        }),
-      );
-
-      if (!mounted || successfullyQueriedIds.isEmpty) return false;
-
-      return ref.read(cartProvider.notifier).validateAndUpdatePrices(
-            liveDocs,
-            queriedBatchIds: successfullyQueriedIds,
-          );
-    } catch (_) {
-      return false;
+    final ids = cart.values.map((item) => item.product.id).toSet();
+    final products = await readLiveCatalog(ids);
+    if (!mounted) return false;
+    if (widget.merchantId != AppStorage.userId) {
+      throw FirebaseException(
+          plugin: 'cloud_firestore', code: 'unauthenticated');
     }
+    if (ref
+        .read(cartProvider)
+        .values
+        .any((item) => !ids.contains(item.product.id))) {
+      throw StateError('Cart changed during validation');
+    }
+    return ref
+        .read(cartProvider.notifier)
+        .validateAndUpdatePrices(products, queriedBatchIds: ids);
   }
 
   Future<void> _placeOrderInternal() async {
     // ── 1. فحص الاتصال بالإنترنت أولاً ──
     final bool hasNet = await ConnectivityHelper.hasActiveInternet();
+    if (!mounted) return;
     if (!hasNet) {
       _showError(
           'يتطلب إرسال الطلب اتصالاً نشطاً بالإنترنت لمطابقة المخزون الفعلي');
@@ -542,9 +535,13 @@ class _CheckoutScreenState extends ConsumerState<CheckoutScreen> {
           e.message != null &&
           e.message!.isNotEmpty) {
         if (e.message!.contains('PRICE_DIVERGENCE')) {
-          await _validateCartBeforeCheckout();
-          friendlyMessage =
-              'تغيرت أسعار بعض الأصناف، تم تحديث سلتك بالأسعار الجديدة. يرجى مراجعتها وتأكيد الطلب.';
+          try {
+            await _validateCartBeforeCheckout();
+            friendlyMessage =
+                'تغيرت الأسعار. راجع سلتك قبل تأكيد الطلب مجددًا.';
+          } catch (error) {
+            friendlyMessage = readFailure(error, 'أسعار السلة');
+          }
         } else {
           friendlyMessage = e.message!;
         }

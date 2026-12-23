@@ -118,13 +118,17 @@ class AuthService {
     try {
       final phoneNumber = formatPhone(phone);
 
+      int? resendToken;
       final verificationId = await QuickConnectOtpService.send(
         phone: phoneNumber,
         purpose: purpose,
-      );
+        forceResendingToken: forceResendingToken,
+        onResendToken: (token) => resendToken = token,
+      ).timeout(const Duration(seconds: 50));
 
       return PhoneVerificationSession(
         verificationId: verificationId,
+        resendToken: resendToken,
       );
     } on FormatException catch (error) {
       throw StateError(error.message);

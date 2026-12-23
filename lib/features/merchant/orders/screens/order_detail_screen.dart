@@ -1,3 +1,5 @@
+import 'package:wissal/features/merchant/store/shop.dart';
+import 'package:wissal/core/utils/firestore_feedback.dart';
 import 'package:wissal/core/utils/ledger_money.dart';
 import 'package:wissal/features/merchant/products/screens/refill_screen.dart';
 import 'dart:async';
@@ -25,7 +27,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
   List<Map<String, dynamic>> _returns = [];
   bool _loading = true;
   late OrderModel _currentOrder;
-  StreamSubscription<DocumentSnapshot>? _orderSubscription;
+  StreamSubscription<OrderModel?>? _orderSubscription;
 
   @override
   void initState() {
@@ -35,57 +37,64 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     _listenToOrderRealtime();
   }
 
-  StreamSubscription<QuerySnapshot>? _returnsSubscription;
+  StreamSubscription<List<Map<String, dynamic>>>? _returnsSubscription;
+  Object? _returnsError;
+  Object? _itemsError;
+  bool _returnsReady = false;
+  bool _orderReady = false;
+  Object? _orderError;
 
   void _listenToOrderRealtime() {
-    _orderSubscription = FirebaseFirestore.instance
-        .collection('orders')
-        .doc(widget.order.id)
-        .snapshots()
-        .listen(
-      (doc) {
-        if (!mounted || !doc.exists || doc.data() == null) return;
+    _orderSubscription = OrdersService.watchOrder(widget.order.id).listen(
+      (order) {
+        if (!mounted) return;
         setState(() {
-          _currentOrder = OrderModel.fromJson({'id': doc.id, ...doc.data()!});
+          _orderReady = order != null;
+          _orderError = order == null ? StateError('Missing order') : null;
+          if (order != null) _currentOrder = order;
         });
       },
       onError: (error) {
-        _orderSubscription?.cancel();
-        _orderSubscription = null;
-        debugPrint(
-            '[OrderDetailScreen] Live order stream cancelled safely: $error');
+        if (!mounted) return;
+        setState(() {
+          _orderError = error;
+          _orderReady = false;
+        });
       },
       cancelOnError: true,
     );
 
-    _returnsSubscription = FirebaseFirestore.instance
-        .collection('order_returns')
-        .where('order_id', isEqualTo: widget.order.id)
-        .snapshots()
-        .listen((snap) {
+    _returnsSubscription =
+        OrdersService.watchOrderReturns(widget.order.id).listen((rows) {
       if (!mounted) return;
-      final returnsList = snap.docs
-          .map((d) => {
-                'id': d.id,
-                ...d.data(),
-              })
-          .toList();
-      returnsList.sort((a, b) {
-        DateTime parseDate(dynamic v) {
-          if (v is Timestamp) return v.toDate();
-          if (v is DateTime) return v;
-          if (v is String && v.isNotEmpty) {
-            return DateTime.tryParse(v) ?? DateTime(2000);
-          }
-          return DateTime(2000);
-        }
-
-        return parseDate(b['created_at']).compareTo(parseDate(a['created_at']));
-      });
       setState(() {
-        _returns = returnsList;
+        _returns = rows;
+        _returnsReady = true;
+        _returnsError = null;
       });
-    }, onError: (_) {});
+    }, onError: (Object error) {
+      if (!mounted) return;
+      setState(() {
+        _returnsError = error;
+        _returnsReady = false;
+      });
+    });
+  }
+
+  Future<void> _refreshOrder() async {
+    if (_loading) return;
+    if (_returnsError != null || _orderError != null) {
+      setState(() {
+        _returnsReady = false;
+        _orderReady = false;
+        _loading = true;
+      });
+      await _orderSubscription?.cancel();
+      await _returnsSubscription?.cancel();
+      if (!mounted) return;
+      _listenToOrderRealtime();
+    }
+    await _load();
   }
 
   @override
@@ -97,49 +106,17 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
 
   Future<void> _load() async {
     if (!mounted) return;
-    setState(() => _loading = true);
-
+    setState(() {
+      _loading = true;
+      _itemsError = null;
+    });
     try {
-      // ✅ الاكتفاء بجلب عناصر الطلب لأن مستند الطلب يُحدّث تلقائياً عبر _listenToOrderRealtime()
       final items = await OrdersService.getOrderItems(widget.order.id);
-      if (mounted) {
-        setState(() {
-          _items = items;
-        });
-      }
-      try {
-        final returnsSnap = await FirebaseFirestore.instance
-            .collection('order_returns')
-            .where('order_id', isEqualTo: widget.order.id)
-            .get();
-
-        final returnsList =
-            returnsSnap.docs.map((d) => {'id': d.id, ...d.data()}).toList();
-
-        returnsList.sort((a, b) {
-          DateTime parseDate(dynamic v) {
-            if (v is Timestamp) return v.toDate();
-            if (v is DateTime) return v;
-            if (v is String && v.isNotEmpty) {
-              return DateTime.tryParse(v) ?? DateTime(2000);
-            }
-            return DateTime(2000);
-          }
-
-          return parseDate(b['created_at'])
-              .compareTo(parseDate(a['created_at']));
-        });
-
-        if (mounted) {
-          setState(() {
-            _returns = returnsList;
-          });
-        }
-      } catch (_) {}
+      if (mounted) setState(() => _items = items);
+    } catch (error) {
+      if (mounted) setState(() => _itemsError = error);
     } finally {
-      if (mounted) {
-        setState(() => _loading = false);
-      }
+      if (mounted) setState(() => _loading = false);
     }
   }
 
@@ -182,6 +159,10 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
   }
 
   bool get _canReturn =>
+      _returnsReady &&
+      _orderReady &&
+      !_loading &&
+      _itemsError == null &&
       _currentOrder.status == OrderStatus.delivered &&
       _items.isNotEmpty &&
       _remainingQty.values.any((q) => q > 0);
@@ -285,12 +266,29 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                           CircularProgressIndicator(color: AppColors.primary))
                   : RefreshIndicator(
                       color: AppColors.primary,
-                      onRefresh: _load,
+                      onRefresh: _refreshOrder,
                       child: ListView(
                         padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
                         children: [
                           _SummaryCard(order: order),
+                          if (_orderError != null ||
+                              _returnsError != null ||
+                              _itemsError != null)
+                            TextButton.icon(
+                              onPressed: _refreshOrder,
+                              icon: const Icon(Icons.refresh_rounded),
+                              label: Text(readFailure(
+                                _orderError ?? _returnsError ?? _itemsError,
+                                _orderError != null
+                                    ? 'الطلب'
+                                    : _returnsError != null
+                                        ? 'المرتجعات'
+                                        : 'أصناف الطلب',
+                              )),
+                            ),
                           if (_items.isNotEmpty &&
+                              _itemsError == null &&
+                              _orderReady &&
                               order.merchantId == AppStorage.userId)
                             OutlinedButton.icon(
                                 onPressed: () => Navigator.push(
@@ -302,6 +300,11 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                                 label:
                                     const Text('إعادة الطلب بالأسعار الحالية')),
                           const SizedBox(height: 12),
+                          if (_orderReady &&
+                              (order.status == OrderStatus.delivered ||
+                                  order.status == OrderStatus.returned) &&
+                              order.merchantId == AppStorage.userId)
+                            ReceiveButton(order.id),
                           _OrderProgressStepper(status: order.status),
                           const SizedBox(height: 12),
                           // ── التوقيع الرقمي المعتمد لحظياً ──
@@ -323,7 +326,9 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                               title: 'المنتجات المطلوبة',
                               icon: Icons.inventory_2_rounded),
                           const SizedBox(height: 8),
-                          if (_items.isEmpty)
+                          if (_itemsError != null)
+                            const Text('تعذّر تأكيد أصناف الطلب.')
+                          else if (_items.isEmpty)
                             const _EmptyHint(
                                 text: 'لا توجد منتجات',
                                 icon: Icons.inventory_2_outlined)

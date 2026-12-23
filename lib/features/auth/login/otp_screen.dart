@@ -423,15 +423,16 @@ class _OtpScreenState extends ConsumerState<OtpScreen>
                 forceResendingToken: _resendToken,
               );
 
+      if (!mounted) return;
       _verificationId = session.verificationId;
       _resendToken = session.resendToken;
 
-      if (!mounted) return;
-
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: const Text(
-            'إذا كان الرقم مؤهلاً، فسيصلك رمز تحقق جديد',
+          content: Text(
+            _verificationId.startsWith('fb_test_')
+                ? 'استخدم رمز الاختبار المحدد في Firebase.'
+                : 'إذا كان الرقم مؤهلاً، فسيصلك رمز تحقق جديد',
             textAlign: TextAlign.center,
             style: TextStyle(fontFamily: 'Cairo'),
           ),
@@ -563,7 +564,11 @@ class _OtpScreenState extends ConsumerState<OtpScreen>
                                     style: AppTextStyles.bodyMedium
                                         .copyWith(color: context.textSecondary),
                                     children: [
-                                      const TextSpan(text: 'الرمز مرسل إلى '),
+                                      TextSpan(
+                                          text: _verificationId
+                                                  .startsWith('fb_test_')
+                                              ? 'استخدم رمز الاختبار من Firebase للرقم '
+                                              : 'الرمز مرسل إلى '),
                                       TextSpan(
                                         text:
                                             '\u2066${AuthService.formatPhone(widget.phone)}\u2069',

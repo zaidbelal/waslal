@@ -1,3 +1,5 @@
+import 'package:wissal/features/merchant/products/services/live_catalog.dart';
+import 'package:wissal/core/utils/firestore_feedback.dart';
 import '../services/favorites.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
@@ -60,7 +62,10 @@ class _RefillState extends ConsumerState<RefillScreen> {
                     : 'موعد الشراء المتوقّع بعد $n يومًا';
   }
 
-  bool _loading = true, _error = false, _adding = false;
+  bool _loading = false, _adding = false;
+  String? _error;
+  String? _owner;
+
   @override
   void initState() {
     super.initState();
@@ -68,10 +73,12 @@ class _RefillState extends ConsumerState<RefillScreen> {
   }
 
   Future<void> _load() async {
-    if (_adding || !mounted) return;
+    if (_adding || _loading || !mounted) return;
+    var stage = 'الحساب';
     setState(() {
       _loading = true;
-      _error = false;
+      _error = null;
+      _owner = null;
     });
     try {
       _products.clear();
@@ -83,7 +90,11 @@ class _RefillState extends ConsumerState<RefillScreen> {
       _days.clear();
       final db = FirebaseFirestore.instance;
       final merchant = AppStorage.userId;
-      if (merchant == null) throw StateError('سجّل الدخول');
+      if (merchant == null || merchant.isEmpty) {
+        throw FirebaseException(
+            plugin: 'cloud_firestore', code: 'unauthenticated');
+      }
+      stage = 'الطلبات الأخيرة';
       final lines = widget.order ?? <Map<String, dynamic>>[];
       if (widget.order == null && !widget.favorites) {
         final orders = await db
@@ -92,16 +103,20 @@ class _RefillState extends ConsumerState<RefillScreen> {
             .where('financial_safe', isEqualTo: true)
             .orderBy('created_at', descending: true)
             .limit(30)
-            .get(const GetOptions(source: Source.server));
+            .get(const GetOptions(source: Source.server))
+            .timeout(const Duration(seconds: 15));
+        stage = 'أصناف الفواتير';
         final recent =
             orders.docs.where((d) => d.data()['status'] == 'delivered').take(5);
         for (final order in recent) {
-          final items = await OrdersService.getOrderItems(order.id);
+          final items = await OrdersService.getOrderItems(order.id,
+              source: Source.server);
           final seen = <String>{};
           for (final item in items) {
             if ((item['quantity'] as num? ?? 0) <=
                 (item['returned_quantity'] as num? ?? 0)) continue;
-            seen.add(item['product_id'].toString());
+            final id = item['product_id']?.toString();
+            if (id != null && id.isNotEmpty && !id.contains('/')) seen.add(id);
           }
           for (final id in seen) {
             _counts[id] = (_counts[id] ?? 0) + 1;
@@ -115,7 +130,12 @@ class _RefillState extends ConsumerState<RefillScreen> {
       final ids = widget.favorites
           ? favoriteIds().toList()
           : widget.order != null
-              ? lines.map((l) => l['product_id'].toString()).toSet().toList()
+              ? lines
+                  .map((l) => l['product_id']?.toString())
+                  .whereType<String>()
+                  .where((id) => id.isNotEmpty && !id.contains('/'))
+                  .toSet()
+                  .toList()
               : _counts.keys.toList();
       if (!widget.favorites && widget.order == null)
         ids.sort((a, b) {
@@ -123,20 +143,19 @@ class _RefillState extends ConsumerState<RefillScreen> {
               (_remaining(a) ?? 1000000).compareTo(_remaining(b) ?? 1000000);
           return when != 0 ? when : _counts[b]!.compareTo(_counts[a]!);
         });
+      stage = 'أسعار المنتجات';
       final live = <String, ProductModel>{};
-      for (int i = 0; i < ids.length; i += 20) {
-        final docs = await db
-            .collection('products')
-            .where('public_catalog_ready', isEqualTo: true)
-            .where(FieldPath.documentId, whereIn: ids.skip(i).take(20).toList())
-            .get(const GetOptions(source: Source.server));
-        for (final d in docs.docs) {
-          if (d.data()['is_deleted'] == true || d.data()['is_active'] == false)
-            continue;
-          live[d.id] = ProductModel.fromMap({...d.data(), 'id': d.id});
-        }
+      for (final data in await readLiveCatalog(ids)) {
+        if (data['is_deleted'] == true || data['is_active'] == false) continue;
+        final product = ProductModel.fromMap(data);
+        live[product.id] = product;
       }
-      if (merchant != AppStorage.userId) throw StateError('تغيّر المستخدم');
+      if (!mounted) return;
+      if (merchant != AppStorage.userId) {
+        throw FirebaseException(
+            plugin: 'cloud_firestore', code: 'unauthenticated');
+      }
+      _owner = merchant;
       if (widget.order == null) {
         for (final id in ids) {
           final p = live[id];
@@ -144,7 +163,7 @@ class _RefillState extends ConsumerState<RefillScreen> {
         }
       } else {
         for (final line in lines) {
-          final p = live[line['product_id']];
+          final p = live[line['product_id']?.toString()];
           final rawId = line['variant_id']?.toString() ?? '';
           final vid = rawId == 'base_default' ? '' : rawId;
           final v = p?.variants.where((v) => v.id == vid).firstOrNull;
@@ -174,8 +193,8 @@ class _RefillState extends ConsumerState<RefillScreen> {
           _selected.add(item.cartKey);
         }
       }
-    } catch (_) {
-      _error = true;
+    } catch (error) {
+      _error = readFailure(error, stage);
     } finally {
       if (mounted)
         setState(() {
@@ -191,6 +210,10 @@ class _RefillState extends ConsumerState<RefillScreen> {
       final cart = ref.read(cartProvider.notifier);
       await cart.ready;
       if (!mounted) return;
+      if (_owner == null || _owner != AppStorage.userId) {
+        setState(() => _error = 'تغيّر الحساب. ارجع إلى الرئيسية.');
+        return;
+      }
       final partial = <String>[];
       for (final line in _choices.where((i) => _selected.contains(i.cartKey))) {
         final before = ref.read(cartProvider)[line.cartKey]?.quantity ?? 0;
@@ -240,12 +263,23 @@ class _RefillState extends ConsumerState<RefillScreen> {
             ]),
         body: _loading
             ? const Center(child: CircularProgressIndicator())
-            : _error
+            : _error != null
                 ? Center(
-                    child: TextButton(
-                        onPressed: _load,
-                        child:
-                            const Text('تعذّر تحديث الأسعار. إعادة المحاولة')))
+                    child: Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(_error!, textAlign: TextAlign.center),
+                          TextButton.icon(
+                            onPressed: _load,
+                            icon: const Icon(Icons.refresh_rounded),
+                            label: const Text('إعادة المحاولة'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
                 : RefreshIndicator(
                     onRefresh: _load,
                     child:
@@ -291,7 +325,7 @@ class _RefillState extends ConsumerState<RefillScreen> {
                         ]
                       ],
                     ])),
-        bottomNavigationBar: !reorder || _loading || _error
+        bottomNavigationBar: !reorder || _loading || _error != null
             ? null
             : SafeArea(
                 child: Padding(

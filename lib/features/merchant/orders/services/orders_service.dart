@@ -129,7 +129,7 @@ class OrdersService {
   static Stream<OrderModel?> watchOrder(String orderId) {
     return _db.collection('orders').doc(orderId).snapshots().map(
           (d) =>
-              d.exists ? OrderModel.fromJson({'id': d.id, ...d.data()!}) : null,
+              d.exists ? OrderModel.fromJson({...d.data()!, 'id': d.id}) : null,
         );
   }
 
@@ -146,7 +146,7 @@ class OrdersService {
         .snapshots(includeMetadataChanges: false)
         .map((snap) {
       return snap.docs
-          .map((d) => OrderModel.fromJson({'id': d.id, ...d.data()}))
+          .map((d) => OrderModel.fromJson({...d.data(), 'id': d.id}))
           .toList();
     });
   }
@@ -154,50 +154,81 @@ class OrdersService {
   // ════════════════════════════════════════
   // مراقبة طلبات التاجر بحالات محددة (محمية معمارياً من انهيار الفهارس)
   // ════════════════════════════════════════
+  static Query<Map<String, dynamic>> merchantHistoryQuery(
+    String merchantId, {
+    List<String> statuses = const ['delivered', 'returned', 'return_requested'],
+  }) {
+    return _db
+        .collection('orders')
+        .where('merchant_id', isEqualTo: merchantId)
+        .where('financial_safe', isEqualTo: true)
+        .where('status', whereIn: statuses)
+        .orderBy('created_at', descending: true);
+  }
+
   static Stream<List<OrderModel>> watchMerchantOrdersByStatuses(
     String merchantId,
     List<String> statuses,
   ) {
     if (statuses.isEmpty) return const Stream.empty();
-
-    return _db
-        .collection('orders')
-        .where('merchant_id', isEqualTo: merchantId)
-        .where('financial_safe', isEqualTo: true)
-        .where('status', whereIn: statuses.take(30).toList())
-        .orderBy('created_at', descending: true)
+    return merchantHistoryQuery(merchantId,
+            statuses: statuses.take(30).toList())
         .limit(200)
-        .snapshots(includeMetadataChanges: false)
-        .map((snap) {
-      return snap.docs
-          .map((d) => OrderModel.fromJson({'id': d.id, ...d.data()}))
-          .toList();
-    });
+        .snapshots()
+        .map((snapshot) => snapshot.docs
+            .map((doc) => OrderModel.fromJson({...doc.data(), 'id': doc.id}))
+            .toList());
   }
 
-  // ════════════════════════════════════════
-  // مراقبة فواتير المرتجعات للتاجر (مطلوبة لشاشة السجل)
-  // ════════════════════════════════════════
   static Stream<List<Map<String, dynamic>>> watchMerchantReturns(
-    String merchantId,
-  ) {
+      String merchantId) {
+    return merchantReturnsQuery(merchantId).limit(100).snapshots().map(
+          (snapshot) => snapshot.docs
+              .map((doc) => {...doc.data(), 'id': doc.id})
+              .toList(),
+        );
+  }
+
+  static Query<Map<String, dynamic>> merchantReturnsQuery(String merchantId) {
     return _db
         .collection('order_returns')
         .where('merchant_id', isEqualTo: merchantId)
-        .orderBy('created_at', descending: true)
-        .limit(100)
-        .snapshots(includeMetadataChanges: false)
-        .map(
-            (snap) => snap.docs.map((d) => {'id': d.id, ...d.data()}).toList());
+        .orderBy('created_at', descending: true);
+  }
+
+  // Both the merchant and the order are required for a scoped return query.
+  static Stream<List<Map<String, dynamic>>> watchOrderReturns(String orderId) {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null || uid.isEmpty || uid != AppStorage.userId) {
+      return Stream.error(FirebaseException(
+        plugin: 'cloud_firestore',
+        code: 'unauthenticated',
+      ));
+    }
+    return _db
+        .collection('order_returns')
+        .where('merchant_id', isEqualTo: uid)
+        .where('order_id', isEqualTo: orderId)
+        .snapshots()
+        .map((snapshot) {
+      final rows =
+          snapshot.docs.map((doc) => {...doc.data(), 'id': doc.id}).toList();
+      rows.sort((a, b) => AppDateParser.parse(b['created_at'])
+          .compareTo(AppDateParser.parse(a['created_at'])));
+      return rows;
+    });
   }
 
   static Future<List<Map<String, dynamic>>> getOrderItems(
-      String orderId) async {
+    String orderId, {
+    Source source = Source.serverAndCache,
+  }) async {
     final snap = await _db
         .collection('order_items')
         .where('order_id', isEqualTo: orderId)
-        .get(const GetOptions(source: Source.serverAndCache));
-    return snap.docs.map((d) => {'id': d.id, ...d.data()}).toList();
+        .get(GetOptions(source: source))
+        .timeout(const Duration(seconds: 15));
+    return snap.docs.map((d) => {...d.data(), 'id': d.id}).toList();
   }
 
   /// جلب سجل الطلبات المسلمة للسائق مفروزة زمنياً ونظيفة معمارياً
@@ -212,7 +243,7 @@ class OrdersService {
         .orderBy('created_at', descending: true)
         .limit(100)
         .get(const GetOptions(source: Source.serverAndCache));
-    final docs = snap.docs.map((d) => {'id': d.id, ...d.data()}).toList();
+    final docs = snap.docs.map((d) => {...d.data(), 'id': d.id}).toList();
     docs.sort((a, b) {
       final dateA = AppDateParser.parse(a['delivered_at'] ?? a['created_at']);
       final dateB = AppDateParser.parse(b['delivered_at'] ?? b['created_at']);
@@ -236,7 +267,7 @@ class OrdersService {
         .orderBy('created_at', descending: true)
         .limit(200)
         .get(const GetOptions(source: Source.serverAndCache));
-    final list = snap.docs.map((d) => {'id': d.id, ...d.data()}).toList();
+    final list = snap.docs.map((d) => {...d.data(), 'id': d.id}).toList();
     list.sort((a, b) {
       final aDate = a['created_at'] is Timestamp
           ? (a['created_at'] as Timestamp).toDate()
@@ -278,7 +309,7 @@ class OrdersService {
         docsById[doc.id] = doc;
       }
     }
-    final list = docsById.values.map((d) => {'id': d.id, ...d.data()}).toList();
+    final list = docsById.values.map((d) => {...d.data(), 'id': d.id}).toList();
     list.sort((a, b) {
       final aDate = a['created_at'] is Timestamp
           ? (a['created_at'] as Timestamp).toDate()

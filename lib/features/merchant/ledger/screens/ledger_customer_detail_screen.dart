@@ -1,3 +1,4 @@
+import 'package:wissal/features/merchant/store/shop.dart';
 import 'package:wissal/core/utils/ledger_money.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -141,6 +142,9 @@ class _LedgerCustomerDetailScreenState
 شاكرين لكم حسن تعاونكم وتفضلكم بالسداد.
 ''';
 
+    if (!await confirm(context, 'مراجعة رسالة التحصيل', message,
+            action: 'فتح واتساب') ||
+        !mounted) return;
     final waPhone = _formatWhatsAppPhone(customer.phone);
     final uri = Uri.parse(
         'https://wa.me/$waPhone?text=${Uri.encodeComponent(message)}');
@@ -378,6 +382,10 @@ class _LedgerCustomerDetailScreenState
 
   void _confirmVoidEntry(LedgerEntry entry) {
     if (entry.isVoided) return;
+    if (entry.id.startsWith('pos_')) {
+      toast(context, 'افتح سجل المتجر لعكس فاتورة الكاشير مع مخزونها.');
+      return;
+    }
     String reason = '';
     showDialog(
       context: context,
@@ -463,6 +471,13 @@ class _LedgerCustomerDetailScreenState
             tooltip: 'تدقيق ومطابقة الرصيد',
             onPressed: _reconcileBalance,
           ),
+          IconButton(
+              tooltip: 'سجل الوعود',
+              icon: const Icon(Icons.handshake_outlined),
+              onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                      builder: (_) => Promises(_customer.id, _customer.name)))),
           PopupMenuButton<String>(
             icon: const Icon(Icons.more_vert_rounded),
             onSelected: (val) {
@@ -851,6 +866,16 @@ class _LedgerCustomerDetailScreenState
                                 if (entry.isVoided &&
                                     entry.voidReason.isNotEmpty)
                                   Text('سبب الإلغاء · ${entry.voidReason}'),
+                                if (entry.creator.isNotEmpty)
+                                  Text('سجّلها ' + entry.creator,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodySmall),
+                                if (entry.isVoided && entry.voidedBy.isNotEmpty)
+                                  Text('ألغيت بواسطة ' + entry.voidedBy,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodySmall),
                                 if (entry.notes.isNotEmpty) ...[
                                   const SizedBox(height: 4),
                                   Text(

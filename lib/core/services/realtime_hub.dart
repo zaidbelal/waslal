@@ -1,3 +1,4 @@
+import 'package:wissal/core/utils/firestore_feedback.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -29,6 +30,7 @@ final realtimeStatusProvider = StateProvider<RealtimeStatus>(
 //  Providers
 // ══════════════════════════════════════════════════════════
 
+final merchantOrdersFailureProvider = StateProvider<String?>((ref) => null);
 final merchantOrdersProvider =
     StateNotifierProvider<_OrdersNotifier, List<Map<String, dynamic>>>(
   (ref) => _OrdersNotifier(),
@@ -376,10 +378,7 @@ class RealtimeHub {
 
         final targetRoute = switch (verifiedRole) {
           'accountant' => '/accountant',
-          'admin' ||
-          'super_admin' ||
-          'warehouse_manager' =>
-            '/admin',
+          'admin' || 'super_admin' || 'warehouse_manager' => '/admin',
           'driver' => '/driver',
           _ => '/merchant',
         };
@@ -479,10 +478,7 @@ class RealtimeHub {
 
         final targetRoute = switch (secureRole) {
           'accountant' => '/accountant',
-          'admin' ||
-          'super_admin' ||
-          'warehouse_manager' =>
-            '/admin',
+          'admin' || 'super_admin' || 'warehouse_manager' => '/admin',
           'driver' => '/driver',
           _ => '/merchant',
         };
@@ -539,9 +535,19 @@ class RealtimeHub {
     _container?.read(realtimeProductsProvider.notifier).clear();
   }
 
+  void retryMerchantOrders(String merchantId) {
+    if (!_initialized ||
+        _activeUserId != merchantId ||
+        _activeUserRole != 'merchant' ||
+        _container?.read(merchantOrdersFailureProvider) == null) return;
+    _watchOrders(merchantId);
+  }
+
   void _watchOrders(String merchantId) {
     if (merchantId.isEmpty) return;
-    final sub = _db
+    _container?.read(merchantOrdersFailureProvider.notifier).state = null;
+    late final StreamSubscription<QuerySnapshot<Map<String, dynamic>>> sub;
+    sub = _db
         .collection('orders')
         .where('merchant_id', isEqualTo: merchantId)
         .where('financial_safe', isEqualTo: true)
@@ -549,9 +555,14 @@ class RealtimeHub {
         .limit(50)
         .snapshots()
         .listen((snap) {
-      final data = snap.docs.map((d) => {'id': d.id, ...d.data()}).toList();
+      if (_activeUserId != merchantId || !_userSubs.contains(sub)) return;
+      final data = snap.docs.map((d) => {...d.data(), 'id': d.id}).toList();
       _container?.read(merchantOrdersProvider.notifier).update(data);
-    }, onError: (_) {});
+    }, onError: (Object error) {
+      if (!_userSubs.remove(sub) || _activeUserId != merchantId) return;
+      _container?.read(merchantOrdersFailureProvider.notifier).state =
+          readFailure(error, 'الطلبات');
+    }, cancelOnError: true);
     _userSubs.add(sub);
   }
 
@@ -771,25 +782,28 @@ class RealtimeHub {
         .where('status', whereIn: ['shipped', 'on_the_way'])
         .snapshots()
         .listen(
-      (snap) {
-        final data = snap.docs.map((d) => {'id': d.id, ...d.data()}).toList();
-        data.sort((a, b) {
-          final aDate = a['created_at'] is Timestamp
-              ? (a['created_at'] as Timestamp).toDate()
-              : DateTime(2000);
-          final bDate = b['created_at'] is Timestamp
-              ? (b['created_at'] as Timestamp).toDate()
-              : DateTime(2000);
-          return bDate.compareTo(aDate);
-        });
-        _container?.read(realtimeMyShippedOrdersProvider.notifier).update(data);
-        _setConnected();
-      },
-      onError: (e) {
-        if (kDebugMode) debugPrint('❌ _watchMyShippedOrders error: $e');
-        _scheduleReconnect();
-      },
-    );
+          (snap) {
+            final data =
+                snap.docs.map((d) => {'id': d.id, ...d.data()}).toList();
+            data.sort((a, b) {
+              final aDate = a['created_at'] is Timestamp
+                  ? (a['created_at'] as Timestamp).toDate()
+                  : DateTime(2000);
+              final bDate = b['created_at'] is Timestamp
+                  ? (b['created_at'] as Timestamp).toDate()
+                  : DateTime(2000);
+              return bDate.compareTo(aDate);
+            });
+            _container
+                ?.read(realtimeMyShippedOrdersProvider.notifier)
+                .update(data);
+            _setConnected();
+          },
+          onError: (e) {
+            if (kDebugMode) debugPrint('❌ _watchMyShippedOrders error: $e');
+            _scheduleReconnect();
+          },
+        );
     _userSubs.add(sub);
   }
 

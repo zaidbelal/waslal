@@ -16,6 +16,7 @@
         android:maxSdkVersion="29"/>
 
     <!-- الكاميرا لمسح باركود المنتجات والكراتين -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
     <uses-permission android:name="android.permission.CAMERA"/>
 
     <!-- الإشعارات واستقبالها لنظام Android 13 فما فوق والاهتزاز -->
@@ -47,7 +48,7 @@
             android:value="AIzaSyAAU_ZQJm-WSQVX2POUFyfvULTzMsHa1Mc" />
 
         <activity
-            android:name="io.flutter.embedding.android.FlutterActivity"
+            android:name="com.zaidsalaapp.sala.MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
             android:theme="@style/LaunchTheme"

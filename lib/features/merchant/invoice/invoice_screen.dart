@@ -1,3 +1,5 @@
+import 'package:wissal/features/merchant/orders/services/orders_service.dart';
+import 'package:wissal/core/utils/firestore_feedback.dart';
 import 'package:wissal/core/utils/ledger_money.dart';
 import 'dart:convert';
 import 'dart:ui' as ui;
@@ -65,26 +67,24 @@ class _InvoiceScreenState extends State<InvoiceScreen> {
         _fetchError = false;
       });
     }
+    final orderId = widget.order.id;
     try {
-      final snap = await FirebaseFirestore.instance
-          .collection('order_items')
-          .where('order_id', isEqualTo: widget.order.id)
-          .get();
-      if (mounted) {
+      final items = await OrdersService.getOrderItems(orderId);
+      if (mounted && widget.order.id == orderId) {
         setState(() {
-          _items = snap.docs.map((d) => {'id': d.id, ...d.data()}).toList();
+          _items = items;
           _loading = false;
           _fetchError = false;
         });
       }
     } catch (e) {
-      if (mounted) {
+      if (mounted && widget.order.id == orderId) {
         setState(() {
           _loading = false;
           _fetchError = true;
         });
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('تعذّر تحميل تفاصيل الطلب، تحقق من الاتصال',
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(readFailure(e, 'أصناف الفاتورة'),
               style: TextStyle(fontFamily: 'Cairo')),
           backgroundColor: Colors.orange,
           behavior: SnackBarBehavior.floating,
@@ -211,7 +211,7 @@ class _InvoiceScreenState extends State<InvoiceScreen> {
                 snapshot.data!.exists &&
                 snapshot.data!.data() != null)
             ? OrderModel.fromJson(
-                {'id': snapshot.data!.id, ...snapshot.data!.data()!})
+                {...snapshot.data!.data()!, 'id': snapshot.data!.id})
             : widget.order;
 
         if (liveOrder.returnedAmount != _lastFetchedReturnedAmount ||

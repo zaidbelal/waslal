@@ -1,3 +1,4 @@
+import 'package:wissal/core/utils/firestore_feedback.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -43,7 +44,8 @@ class _OrdersTabState extends ConsumerState<OrdersTab>
   }
 
   Future<void> _refreshOrders(String merchantId) async {
-    if (merchantId.isEmpty) return;
+    if (merchantId.isEmpty || _isLoadingMoreOrders) return;
+    RealtimeHub().retryMerchantOrders(merchantId);
     setState(() {
       _ordersCursor = null;
       _olderOrders.clear();
@@ -58,41 +60,50 @@ class _OrdersTabState extends ConsumerState<OrdersTab>
           .orderBy('created_at', descending: true)
           .limit(_ordersPageSize)
           .get(const GetOptions(source: Source.server));
-      if (!mounted) return;
+      if (!mounted || AppStorage.userId != merchantId) return;
       if (initialDocs.docs.isNotEmpty) {
         _ordersCursor = initialDocs.docs.last;
         for (final doc in initialDocs.docs) {
-          _olderOrders[doc.id] = {'id': doc.id, ...doc.data()};
+          _olderOrders[doc.id] = {...doc.data(), 'id': doc.id};
         }
       }
       setState(() {
         _hasMoreOrders = initialDocs.docs.length == _ordersPageSize;
       });
-    } catch (_) {}
+    } catch (error) {
+      if (!mounted || AppStorage.userId != merchantId) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(readFailure(error, 'الطلبات')),
+      ));
+    }
   }
 
   Future<void> _loadMoreOrders(String merchantId) async {
     if (merchantId.isEmpty || !_hasMoreOrders || _isLoadingMoreOrders) {
       return;
     }
-    var cursor = _ordersCursor;
-    if (cursor == null) {
-      final initialDocs = await FirebaseFirestore.instance
-          .collection('orders')
-          .where('merchant_id', isEqualTo: merchantId)
-          .where('financial_safe', isEqualTo: true)
-          .orderBy('created_at', descending: true)
-          .limit(_ordersPageSize)
-          .get(const GetOptions(source: Source.serverAndCache));
-      if (initialDocs.docs.isEmpty) return;
-      cursor = initialDocs.docs.last;
-      _ordersCursor = cursor;
-    }
     setState(() {
       _isLoadingMoreOrders = true;
       _orderLoadError = null;
     });
     try {
+      var cursor = _ordersCursor;
+      if (cursor == null) {
+        final initialDocs = await FirebaseFirestore.instance
+            .collection('orders')
+            .where('merchant_id', isEqualTo: merchantId)
+            .where('financial_safe', isEqualTo: true)
+            .orderBy('created_at', descending: true)
+            .limit(_ordersPageSize)
+            .get(const GetOptions(source: Source.serverAndCache));
+        if (!mounted || AppStorage.userId != merchantId) return;
+        if (initialDocs.docs.isEmpty) {
+          setState(() => _hasMoreOrders = false);
+          return;
+        }
+        cursor = initialDocs.docs.last;
+        _ordersCursor = cursor;
+      }
       final snapshot = await FirebaseFirestore.instance
           .collection('orders')
           .where('merchant_id', isEqualTo: merchantId)
@@ -101,25 +112,21 @@ class _OrdersTabState extends ConsumerState<OrdersTab>
           .startAfterDocument(cursor)
           .limit(_ordersPageSize)
           .get(const GetOptions(source: Source.serverAndCache));
-      if (!mounted) return;
+      if (!mounted || AppStorage.userId != merchantId) return;
       if (snapshot.docs.isNotEmpty) {
         _ordersCursor = snapshot.docs.last;
         for (final doc in snapshot.docs) {
-          _olderOrders[doc.id] = {'id': doc.id, ...doc.data()};
+          _olderOrders[doc.id] = {...doc.data(), 'id': doc.id};
         }
       }
       setState(() {
         _hasMoreOrders = snapshot.docs.length == _ordersPageSize;
-        _isLoadingMoreOrders = false;
       });
-    } catch (error, stackTrace) {
-      if (!mounted) return;
-      debugPrint('Failed to load older merchant orders: $error');
-      debugPrintStack(stackTrace: stackTrace);
-      setState(() {
-        _orderLoadError = 'تعذر تحميل الطلبات الأقدم. أعد المحاولة.';
-        _isLoadingMoreOrders = false;
-      });
+    } catch (error) {
+      if (!mounted || AppStorage.userId != merchantId) return;
+      setState(() => _orderLoadError = readFailure(error, 'الطلبات الأقدم'));
+    } finally {
+      if (mounted) setState(() => _isLoadingMoreOrders = false);
     }
   }
 
@@ -209,6 +216,19 @@ class _OrdersTabState extends ConsumerState<OrdersTab>
                   // الاستماع المباشر للقناة الموحدة مسبقاً في RealtimeHub
                   final liveOrders = ref.watch(merchantOrdersProvider);
 
+                  final failure = ref.watch(merchantOrdersFailureProvider);
+                  if (failure != null) {
+                    return Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: TextButton.icon(
+                          onPressed: () => _refreshOrders(merchantId),
+                          icon: const Icon(Icons.refresh_rounded),
+                          label: Text(failure, textAlign: TextAlign.center),
+                        ),
+                      ),
+                    );
+                  }
                   final ordersById = <String, Map<String, dynamic>>{
                     ..._olderOrders,
                     for (final order in liveOrders)
@@ -235,7 +255,8 @@ class _OrdersTabState extends ConsumerState<OrdersTab>
                         .toList();
                   }
 
-                  final canLoadOlder = _hasMoreOrders && allOrders.length >= _ordersPageSize;
+                  final canLoadOlder =
+                      _hasMoreOrders && allOrders.length >= _ordersPageSize;
 
                   return TabBarView(
                     controller: _tabController,
@@ -354,7 +375,18 @@ class _OrdersList extends StatelessWidget {
                   constraints: BoxConstraints(minHeight: constraints.maxHeight),
                   child: Padding(
                     padding: const EdgeInsets.only(bottom: 80),
-                    child: _EmptyState(emptyType: emptyType),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        _EmptyState(emptyType: emptyType),
+                        if (showPaginationButton)
+                          TextButton(
+                            onPressed: isLoadingMore ? null : onLoadMore,
+                            child:
+                                Text(loadMoreError ?? 'تحميل الطلبات الأقدم'),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
               ),

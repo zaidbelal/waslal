@@ -1,3 +1,4 @@
+import 'package:wissal/features/merchant/store/shop.dart' show DemandButton;
 import 'package:wissal/core/widgets/business_pulse.dart';
 import 'package:wissal/core/widgets/work_panel.dart';
 import 'package:wissal/core/services/local_storage.dart';
@@ -126,6 +127,7 @@ class AdminDashboardTab extends ConsumerWidget {
               ),
             ),
 
+            const SliverToBoxAdapter(child: DemandButton()),
             // ── الإحصائيات الكلية ──
             SliverToBoxAdapter(
               child: statsAsync.when(

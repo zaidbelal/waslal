@@ -5035,6 +5035,12 @@ exports.recordLedgerTransaction = onCall(
       const oldBal = roundMoney(customerData.current_balance);
       const delta = cleanType === "debt" ? numAmount : -numAmount;
       const newBal = roundMoney(oldBal + delta);
+      const fulfilled = cleanType === "payment" && newBal <= 0 && customerData.retail_promise;
+      if (fulfilled) {
+        const now = Date.now();
+        tx.update(db.collection("retail_shops").doc(callerUid).collection("promises").doc(fulfilled),
+          {status:"paid", ended:now, paidOn:new Date(now + 10800000).toISOString().slice(0,10), payment:finalTxId});
+      }
 
       // تحديث ملخص السوق للتاجر
       let currentTotalDebt = roundMoney(summaryData.total_market_debt);
@@ -5051,9 +5057,16 @@ exports.recordLedgerTransaction = onCall(
         }
       }
 
+      if(cleanType === "payment") {
+        const date = new Date(Date.now()+10800000).toISOString().slice(0,10);
+        tx.set(db.collection("retail_shops").doc(callerUid).collection("days").doc(date),
+          {collected:FieldValue.increment(Math.round(numAmount*100))},{merge:true});
+      }
       // 1. كتابة القيد
       tx.set(entryRef, {
         id: finalTxId,
+        actor_id: callerUid,
+        ...(fulfilled ? {fulfilled_promise:fulfilled} : {}),
         merchant_id: callerUid,
         customer_id: cleanCustomerId,
         type: cleanType,
@@ -5068,6 +5081,7 @@ exports.recordLedgerTransaction = onCall(
       // 2. تحديث رصيد العميل
       tx.update(customerRef, {
         current_balance: newBal,
+        ...(fulfilled ? {retail_promise:null} : {}),
         ...(newBal <= 0 ? {due_on: null} : {}),
         last_transaction_at: FieldValue.serverTimestamp(),
         ledger_version: FieldValue.increment(1),
@@ -5126,6 +5140,9 @@ exports.voidLedgerTransaction = onCall(
         throw new HttpsError("permission-denied", "غير مصرح لك بإلغاء هذا القيد");
       }
 
+      if (entryData.retail_sale) {
+        throw new HttpsError("failed-precondition", "ألغِ فاتورة الكاشير من سجل المتجر لتحديث المخزون معها");
+      }
       if (entryData.is_voided === true) {
         return { success: true, alreadyVoided: true };
       }
@@ -5165,6 +5182,15 @@ exports.voidLedgerTransaction = onCall(
         }
       }
 
+      if (entryData.type === "payment") {
+        const date = new Date(Date.now()+10800000).toISOString().slice(0,10);
+        tx.set(db.collection("retail_shops").doc(callerUid).collection("days").doc(date),
+          {collection_reversals:FieldValue.increment(Math.round(entryAmount*100))},{merge:true});
+      }
+      if (entryData.fulfilled_promise) {
+        tx.update(db.collection("retail_shops").doc(callerUid).collection("promises").doc(entryData.fulfilled_promise),
+          {status:"reversed",ended:Date.now()});
+      }
       recordLedgerEvent(tx, callerUid, cleanCustomerId, "void", {
         entry_id: cleanEntryId, balance_before: oldBal, balance_after: newBal,
       });
@@ -5353,6 +5379,11 @@ exports.manageLedgerCustomer = onCall({region:"us-central1"}, async request => {
         throw new HttpsError("invalid-argument","تاريخ غير صالح");
       }
       if ((row.get("due_on") ?? null) === dueOn) return {success:true};
+      if (row.get("retail_promise")) {
+        tx.update(db.collection("retail_shops").doc(uid).collection("promises").doc(row.get("retail_promise")),
+          {status:"changed",ended:Date.now()});
+        tx.update(ref,{retail_promise:null});
+      }
       recordLedgerEvent(tx, uid, ref.id, "due", {due_before: row.get("due_on") ?? null, due_after: dueOn});
       tx.update(ref, {due_on:dueOn,updated_at:FieldValue.serverTimestamp()});
     } else throw new HttpsError("failed-precondition","تحقق من حالة الحساب ورصيده");
@@ -5955,3 +5986,5 @@ exports.ledgerDaySummary = onCall({region:"us-central1"},async request=>{
 
 // Operations reports and signed-in shift controls.
 Object.assign(exports, require("./operations")({db, requireActiveRole, contentId}));
+
+Object.assign(exports, require("./merchant_desk")({db, contentId}));

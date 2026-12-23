@@ -1,0 +1,370 @@
+part of 'shop.dart';
+
+Future<String?> scan(BuildContext context) async {
+  bool read = false;
+  return Navigator.push<String>(
+      context,
+      MaterialPageRoute(
+          builder: (c) => Scaffold(
+              appBar: AppBar(title: const Text('مسح باركود الصنف')),
+              body: Stack(fit: StackFit.expand, children: [
+                MobileScanner(
+                    errorBuilder: (_, e, child) => const Center(
+                        child: Text(
+                            'تعذر فتح الكاميرا. تحقق من الإذن أو اكتب الباركود يدويًا.')),
+                    onDetect: (event) {
+                      final code = event.barcodes.firstOrNull?.rawValue?.trim();
+                      if (!read &&
+                          code != null &&
+                          code.isNotEmpty &&
+                          c.mounted &&
+                          ModalRoute.of(c)?.isCurrent == true) {
+                        read = true;
+                        Navigator.pop(c, code);
+                      }
+                    }),
+                Center(
+                    child: IgnorePointer(
+                        child: Container(
+                            width: 255,
+                            height: 148,
+                            decoration: BoxDecoration(
+                                border: Border.all(color: mint, width: 3),
+                                borderRadius: BorderRadius.circular(16))))),
+              ]))));
+}
+
+class Register extends StatefulWidget {
+  final Shop shop;
+  const Register(this.shop, {super.key});
+  @override
+  State<Register> createState() => _RegisterState();
+}
+
+class _RegisterState extends State<Register> {
+  Shop get s => widget.shop;
+  final basket = <String, int>{};
+  final search = TextEditingController();
+  String query = '';
+  bool saving = false;
+  @override
+  void dispose() {
+    search.dispose();
+    super.dispose();
+  }
+
+  void add(RowData item, int delta) {
+    final key = item['id'] as String;
+    if (saving) return;
+    final n = (basket[key] ?? 0) + delta;
+    if (delta > 0 && val(item['price']) <= 0) {
+      toast(context, 'حدّد سعر بيع الصنف في المخزون أولًا');
+      return;
+    }
+    if (delta > 0 && n > s.available(item)) {
+      toast(context, 'لا تكفي الكمية المتاحة');
+      return;
+    }
+    setState(() {
+      if (n <= 0) {
+        basket.remove(key);
+      } else {
+        basket[key] = n;
+      }
+    });
+  }
+
+  Future<void> barcode() async {
+    final code = await scan(context);
+    if (!mounted || code == null) return;
+    final match = s.catalog.where((p) => p['barcode'] == code).firstOrNull;
+    if (match != null) {
+      add(match, 1);
+      return;
+    }
+    if (s.own &&
+        await confirm(
+            context, 'باركود جديد', 'إضافة صنف خاص بمتجرك بهذا الباركود؟',
+            action: 'إضافة صنف')) {
+      if (mounted) await editStock(context, s, barcode: code);
+    } else if (mounted) {
+      toast(context, 'الباركود غير موجود في المخزون');
+    }
+  }
+
+  Future<RowData?> pickCustomer() async {
+    String text = '';
+    return showModalBottomSheet<RowData>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        builder: (c) => FractionallySizedBox(
+            heightFactor: .84,
+            child: StatefulBuilder(builder: (c, update) {
+              final list = s.people
+                  .where((v) => ArabicNormalizer.normalize(v['name'])
+                      .contains(ArabicNormalizer.normalize(text)))
+                  .toList();
+              return Padding(
+                  padding: EdgeInsets.fromLTRB(
+                      16, 12, 16, MediaQuery.viewInsetsOf(c).bottom),
+                  child: Column(children: [
+                    TextField(
+                        decoration: const InputDecoration(
+                            labelText: 'اسم عميل الدفتر',
+                            prefixIcon: Icon(Icons.search)),
+                        onChanged: (v) => update(() => text = v)),
+                    if (list.isEmpty)
+                      const Padding(
+                          padding: EdgeInsets.all(12),
+                          child: Text(
+                              'لم نجد عميلًا. أضفه من دفتر الديون أولًا.')),
+                    Expanded(
+                        child: ListView.builder(
+                            itemCount: list.length,
+                            itemBuilder: (ctx, i) => ListTile(
+                                title: Text(list[i]['name']),
+                                subtitle: Text(
+                                    'رقم الحساب • ${list[i]['id'].toString().split('').reversed.take(6).toList().reversed.join()}'),
+                                onTap: () => Navigator.pop(c, list[i])))),
+                    if (s.data['morePeople'] == true)
+                      TextButton(
+                          onPressed: () async {
+                            await s.more('people');
+                            if (c.mounted) update(() {});
+                          },
+                          child: const Text('المزيد من العملاء'))
+                  ]));
+            })));
+  }
+
+  Future<void> checkout(List<RowData> items, int total, bool credit) async {
+    if (saving || s.busy || !s.opened || items.isEmpty) return;
+    final shift = s.shift['id'];
+    final store = s.scope;
+    if (items.length != basket.length ||
+        items.any((i) => basket[i['id']]! > s.available(i))) {
+      toast(context, 'راجع الكميات المتوفرة أولًا');
+      return;
+    }
+    setState(() => saving = true);
+    try {
+      RowData? customer;
+      int paid = total;
+      if (credit) {
+        customer = await pickCustomer();
+        if (customer == null || !mounted) return;
+        if (!await confirm(context, 'تسجيل بيع آجل',
+            'إضافة ${money(total)} ر.ي إلى حساب ${customer['name']} وخصم البضاعة من المخزون؟',
+            action: 'تسجيل الدين')) return;
+      } else {
+        String input = (total / 100).toStringAsFixed(2);
+        final result = await showDialog<int>(
+            context: context,
+            builder: (ctx) => StatefulBuilder(builder: (ctx, update) {
+                  final value = amount(input);
+                  final ok = value != null && value >= total;
+                  return AlertDialog(
+                      scrollable: true,
+                      title: const Text('الدفع النقدي'),
+                      content:
+                          Column(mainAxisSize: MainAxisSize.min, children: [
+                        line(ctx, 'المطلوب', '${money(total)} ر.ي'),
+                        const SizedBox(height: 14),
+                        TextFormField(
+                            initialValue: input,
+                            autofocus: true,
+                            keyboardType: const TextInputType.numberWithOptions(
+                                decimal: true),
+                            decoration: const InputDecoration(
+                                labelText: 'المبلغ المستلم',
+                                border: OutlineInputBorder()),
+                            onChanged: (v) => update(() => input = v)),
+                        line(
+                            ctx,
+                            'الباقي',
+                            ok
+                                ? '${money(value - total)} ر.ي'
+                                : 'المبلغ غير كافٍ',
+                            accent: ok ? mint : gold),
+                        if (s.offline)
+                          const Text(
+                              'دون اتصال. ستبقى الفاتورة معلّقة حتى تأكيد الخادم.')
+                      ]),
+                      actions: [
+                        TextButton(
+                            onPressed: () => Navigator.pop(ctx),
+                            child: const Text('رجوع')),
+                        FilledButton(
+                            onPressed:
+                                ok ? () => Navigator.pop(ctx, value) : null,
+                            child: const Text('تأكيد القبض'))
+                      ]);
+                }));
+        if (result == null) return;
+        paid = result;
+      }
+      if (!mounted || store != s.scope || shift != s.shift['id']) return;
+      final body = {
+        'shift': shift,
+        'customer': customer?['id'] ?? '',
+        'paid': paid,
+        'lines': [
+          for (final i in items)
+            {'id': i['id'], 'qty': basket[i['id']], 'price': i['price']}
+        ]
+      };
+      if (await commit(context, s, 'sale', body) && mounted) {
+        setState(() {
+          basket.clear();
+          query = '';
+          search.clear();
+        });
+      }
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext c) {
+    if (!s.opened)
+      return Scaffold(
+          appBar: AppBar(title: const Text('الكاشير')),
+          body: ListView(padding: const EdgeInsets.all(20), children: [
+            ...notices(c, s),
+            const SizedBox(height: 45),
+            const Icon(Icons.point_of_sale_rounded, size: 62, color: mint),
+            heading('ابدأ ورديتك'),
+            const Text(
+                'أدخل النقد الموجود في الصندوق قبل أول عملية بيع لتتمكّن من مطابقته عند الإغلاق.'),
+            const SizedBox(height: 16),
+            action('فتح الوردية', Icons.lock_open_rounded,
+                s.busy || s.data.isEmpty ? null : () => openShift(c, s))
+          ]));
+    final all = s.catalog,
+        selected = all.where((i) => basket.containsKey(i['id'])).toList();
+    final key = ArabicNormalizer.normalize(query);
+    final found = all
+        .where((i) =>
+            !basket.containsKey(i['id']) &&
+            (key.isEmpty ||
+                ArabicNormalizer.normalize(i['name']).contains(key) ||
+                i['barcode'] == digits(query)))
+        .toList();
+    final list = [...selected, ...found];
+    final total =
+        selected.fold<int>(0, (n, i) => n + val(i['price']) * basket[i['id']]!);
+    final disabled = total <= 0 || saving || s.busy;
+    return PopScope(
+        canPop: basket.isEmpty && !saving,
+        onPopInvokedWithResult: (didPop, _) async {
+          if (!didPop &&
+              !saving &&
+              await confirm(c, 'مغادرة الكاشير',
+                  'سيُحذف محتوى الفاتورة غير المؤكدة فقط.') &&
+              c.mounted) {
+            Navigator.of(c).pop();
+          }
+        },
+        child: Scaffold(
+            backgroundColor: c.bgPage,
+            appBar: AppBar(title: const Text('الكاشير'), actions: [
+              IconButton(
+                  tooltip: 'مسح الباركود',
+                  icon: const Icon(Icons.qr_code_scanner_rounded),
+                  onPressed: saving ? null : barcode),
+              if (s.own)
+                IconButton(
+                    tooltip: 'صنف جديد',
+                    onPressed: saving ? null : () => editStock(c, s),
+                    icon: const Icon(Icons.add_box_outlined))
+            ]),
+            body: SafeArea(
+                child: ListView.builder(
+                    padding: const EdgeInsets.all(14),
+                    itemCount: list.length + 1,
+                    itemBuilder: (ctx, index) {
+                      if (index == 0)
+                        return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              ...notices(c, s),
+                              TextField(
+                                  controller: search,
+                                  onChanged: (t) => setState(() => query = t),
+                                  decoration: const InputDecoration(
+                                      hintText: 'اسم الصنف أو الباركود',
+                                      prefixIcon: Icon(Icons.search_rounded))),
+                              heading(list.isEmpty
+                                  ? 'لا توجد أصناف مطابقة'
+                                  : selected.isEmpty
+                                      ? 'اختر أصناف البيع'
+                                      : 'الفاتورة • ${selected.length} أصناف')
+                            ]);
+                      final i = list[index - 1], qty = basket[i['id']] ?? 0;
+                      return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (index == selected.length + 1 &&
+                                selected.isNotEmpty)
+                              heading('باقي المخزون'),
+                            tile(
+                                c,
+                                i['name'],
+                                '${money(i['price'])} ر.ي / ${i['unit']}  •  متاح ${s.available(i)}' +
+                                    (qty > 0
+                                        ? '\nالمجموع ${money(qty * val(i['price']))} ر.ي'
+                                        : ''),
+                                qty > 0
+                                    ? Icons.check_circle_outline
+                                    : Icons.inventory_2_outlined,
+                                tap: () => add(i, 1),
+                                trailing: qty == 0
+                                    ? const Icon(Icons.add_circle_outline)
+                                    : Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                            IconButton(
+                                                tooltip: 'إنقاص',
+                                                onPressed: () => add(i, -1),
+                                                icon: const Icon(Icons
+                                                    .remove_circle_outline)),
+                                            Text('$qty'),
+                                            IconButton(
+                                                tooltip: 'إضافة',
+                                                onPressed: () => add(i, 1),
+                                                icon: const Icon(
+                                                    Icons.add_circle_rounded,
+                                                    color: mint))
+                                          ]))
+                          ]);
+                    })),
+            bottomNavigationBar: SafeArea(
+                child: Container(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 2),
+                    color: c.bgCard,
+                    child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      line(c, 'الإجمالي', '${money(total)} ر.ي'),
+                      Row(children: [
+                        Expanded(
+                            child: action(
+                                'نقدًا',
+                                Icons.payments,
+                                disabled
+                                    ? null
+                                    : () => checkout(selected, total, false))),
+                        if (s.roles['credit'] == true) ...[
+                          const SizedBox(width: 9),
+                          Expanded(
+                              child: action(
+                                  'آجل',
+                                  Icons.auto_stories,
+                                  disabled
+                                      ? null
+                                      : () => checkout(selected, total, true)))
+                        ]
+                      ])
+                    ])))));
+  }
+}

@@ -1,3 +1,4 @@
+import 'package:wissal/features/merchant/store/shop.dart' show shopProvider;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -21,6 +22,7 @@ class MerchantHomeScreen extends ConsumerStatefulWidget {
 class _MerchantHomeScreenState extends ConsumerState<MerchantHomeScreen> {
   @override
   Widget build(BuildContext context) {
+    ref.watch(shopProvider.select((shop) => shop.uid));
     final activeTab = ref.watch(_activeTabProvider);
 
     return AnnotatedRegion<SystemUiOverlayStyle>(

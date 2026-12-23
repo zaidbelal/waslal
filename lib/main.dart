@@ -1,3 +1,4 @@
+import 'package:wissal/features/merchant/store/privacy.dart';
 import 'package:wissal/core/services/pending_calls.dart';
 import 'package:wissal/core/services/connectivity_service.dart';
 import 'dart:async';
@@ -355,7 +356,7 @@ class _WissalAppState extends ConsumerState<WissalApp>
       builder: (context, child) {
         return Directionality(
           textDirection: TextDirection.rtl,
-          child: child!,
+          child: StorePrivacy(child: child!),
         );
       },
     );

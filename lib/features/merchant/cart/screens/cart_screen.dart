@@ -1,8 +1,9 @@
+import 'package:wissal/core/utils/firestore_feedback.dart';
+import 'package:wissal/features/merchant/products/services/live_catalog.dart';
 import 'package:wissal/core/utils/ledger_money.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../../../../core/constants/app_colors.dart';
 import '../../../../../core/constants/app_radius.dart';
 import '../../cart/providers/cart_provider.dart';
@@ -10,7 +11,6 @@ import '../widgets/cart_item_card.dart';
 import '../widgets/quick_add_sheet.dart';
 import 'checkout_screen.dart';
 import '../../../../../core/services/local_storage.dart';
-import '../../../../../core/services/connectivity_service.dart';
 import '../models/cart_item_model.dart';
 import 'package:wissal/core/constants/app_adaptive_colors.dart';
 
@@ -35,43 +35,14 @@ class _CartScreenState extends ConsumerState<CartScreen> {
     if (!mounted) return;
     final cart = ref.read(cartProvider);
     if (cart.isEmpty) return;
-    final bool hasInternet = await ConnectivityHelper.hasActiveInternet();
-    // 🛡️ حماية السلة: منع التحقق الجزئي أوفلاين لحماية أصناف التاجر من الحذف الخاطئ
-    if (!hasInternet || !mounted) return;
-
-    final cartProductIds =
-        cart.values.map((e) => e.product.id).toSet().toList();
-    List<Map<String, dynamic>> latestProducts = [];
-
+    final uid = AppStorage.userId;
+    final ids = cart.values.map((item) => item.product.id).toSet();
     try {
-      final chunks = <List<String>>[];
-      for (var i = 0; i < cartProductIds.length; i += 30) {
-        chunks.add(cartProductIds.sublist(i,
-            i + 30 > cartProductIds.length ? cartProductIds.length : i + 30));
-      }
-      final successfullyQueriedIds = <String>{};
-      for (final chunk in chunks) {
-        try {
-          final snap = await FirebaseFirestore.instance
-              .collection('products')
-              .where('public_catalog_ready', isEqualTo: true)
-              .where(FieldPath.documentId, whereIn: chunk)
-              .get(const GetOptions(source: Source.server));
-          if (!mounted) return;
-          latestProducts
-              .addAll(snap.docs.map((d) => {...d.data(), 'id': d.id}));
-          successfullyQueriedIds.addAll(chunk);
-        } catch (_) {
-          // في حال فشل أي Chunk شبكياً، لا نعتبر منتجاته محذوفة ونحفظها للمحاولة القادمة
-        }
-      }
-      if (!mounted || successfullyQueriedIds.isEmpty) return;
-
-      final hasChanges =
-          ref.read(cartProvider.notifier).validateAndUpdatePrices(
-                latestProducts,
-                queriedBatchIds: successfullyQueriedIds,
-              );
+      final products = await readLiveCatalog(ids);
+      if (!mounted || uid != AppStorage.userId) return;
+      final hasChanges = ref
+          .read(cartProvider.notifier)
+          .validateAndUpdatePrices(products, queriedBatchIds: ids);
 
       if (hasChanges && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -85,8 +56,12 @@ class _CartScreenState extends ConsumerState<CartScreen> {
           ),
         );
       }
-    } catch (_) {
-      return;
+    } catch (error) {
+      if (!mounted || uid != AppStorage.userId) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(readFailure(error, 'أسعار السلة')),
+        action: SnackBarAction(label: 'تحديث', onPressed: _syncCartPrices),
+      ));
     }
   }
 

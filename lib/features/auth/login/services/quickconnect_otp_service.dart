@@ -109,6 +109,8 @@ class QuickConnectOtpService {
   static Future<String> send({
     required String phone,
     required String purpose,
+    int? forceResendingToken,
+    void Function(int?)? onResendToken,
   }) async {
     final cleanPhone = phone.trim();
     if (cleanPhone.isEmpty) {
@@ -117,8 +119,9 @@ class QuickConnectOtpService {
     if (isFirebaseTestPhone(cleanPhone)) {
       if (kIsWeb) {
         try {
-          _webConfirmationResult =
-              await FirebaseAuth.instance.signInWithPhoneNumber(cleanPhone);
+          _webConfirmationResult = await FirebaseAuth.instance
+              .signInWithPhoneNumber(cleanPhone)
+              .timeout(const Duration(seconds: 35));
           return 'fb_test_web';
         } catch (e) {
           final errStr = e.toString().toLowerCase();
@@ -131,41 +134,9 @@ class QuickConnectOtpService {
         }
       }
 
-      final completer = Completer<String>();
-      try {
-        await FirebaseAuth.instance.verifyPhoneNumber(
-          phoneNumber: cleanPhone,
-          timeout: const Duration(seconds: 30),
-          verificationCompleted: (PhoneAuthCredential credential) async {
-            await FirebaseAuth.instance.signInWithCredential(credential);
-            if (!completer.isCompleted) {
-              completer.complete('fb_test_auto_verified');
-            }
-          },
-          verificationFailed: (FirebaseAuthException e) {
-            if (!completer.isCompleted) {
-              completer.completeError(
-                  StateError(e.message ?? 'فشل التحقق من فايربيز'));
-            }
-          },
-          codeSent: (String verificationId, int? resendToken) {
-            if (!completer.isCompleted) {
-              completer.complete('fb_test_$verificationId');
-            }
-          },
-          codeAutoRetrievalTimeout: (String verificationId) {
-            if (!completer.isCompleted) {
-              completer.complete('fb_test_$verificationId');
-            }
-          },
-        );
-        return await completer.future;
-      } catch (e) {
-        if (e is StateError) rethrow;
-        throw StateError('تعذر إرسال رمز الاختبار: $e');
-      }
+      return _requestTestCode(cleanPhone, forceResendingToken, onResendToken);
     }
-    // ── 2. للأرقام الحقيقية لجميع التجار: إرسال فوري إلى الواتساب عبر Green-API ──
+
     try {
       final callable = functions.httpsCallable(
         'requestOtp',
@@ -192,6 +163,97 @@ class QuickConnectOtpService {
     }
   }
 
+  static String _firebaseMessage(FirebaseAuthException error) {
+    switch (error.code) {
+      case 'network-request-failed':
+        return 'تعذر الاتصال بخدمة Firebase. تحقق من اتصال المحاكي.';
+      case 'too-many-requests':
+        return 'محاولات كثيرة. انتظر قليلًا قبل إعادة المحاولة.';
+      case 'invalid-phone-number':
+        return 'راجع رقم الاختبار ورمز الدولة في Firebase.';
+      case 'operation-not-allowed':
+        return 'تحقق من تفعيل تسجيل الدخول بالهاتف في Firebase.';
+      case 'invalid-app-credential':
+      case 'app-not-authorized':
+      case 'missing-client-identifier':
+        return 'تعذر توثيق التطبيق. راجع إعدادات تطبيق أندرويد في Firebase.';
+      default:
+        return 'تعذر طلب الرمز التجريبي من Firebase (${error.code}).';
+    }
+  }
+
+  static Future<String> _requestTestCode(
+    String phone,
+    int? resendToken,
+    void Function(int?)? onResendToken,
+  ) async {
+    final auth = FirebaseAuth.instance;
+    final debugAndroid = kDebugMode &&
+        defaultTargetPlatform == TargetPlatform.android &&
+        isFirebaseTestPhone(phone);
+    final result = Completer<String>();
+    bool closed = false;
+    void fail(Object error) {
+      if (!closed && !result.isCompleted) result.completeError(error);
+    }
+
+    void sent(String id, int? token) {
+      if (closed || result.isCompleted) return;
+      if (id.isEmpty) {
+        fail(StateError('لم تصل جلسة تحقق صالحة. أعد المحاولة.'));
+        return;
+      }
+      onResendToken?.call(token);
+      result.complete('fb_test_$id');
+    }
+
+    try {
+      // Firebase only accepts fictional numbers in this Android debug mode.
+      // No SMS code is stored or submitted on the user's behalf.
+      if (debugAndroid) {
+        await auth
+            .setSettings(appVerificationDisabledForTesting: true)
+            .timeout(const Duration(seconds: 5));
+      }
+      // The SDK timeout governs auto-retrieval. Bound the entire request too,
+      // including a platform call that never returns or never sends an event.
+      Future<void> start() async {
+        try {
+          await auth.verifyPhoneNumber(
+            phoneNumber: phone,
+            forceResendingToken: resendToken,
+            timeout: const Duration(seconds: 30),
+            codeSent: sent,
+            verificationFailed: fail,
+            codeAutoRetrievalTimeout: (id) => sent(id, null),
+            verificationCompleted: (_) {
+              // A debug login always requires the code configured in Firebase.
+              // Never sign in from a late callback of a previous request.
+              fail(StateError('اختر رقم اختبار يدويًا من إعدادات Firebase.'));
+            },
+          );
+        } catch (error) {
+          fail(error);
+        }
+      }
+
+      unawaited(start());
+      return await result.future.timeout(const Duration(seconds: 35));
+    } on TimeoutException {
+      throw StateError(
+          'لم تستجب خدمة Firebase في الوقت المحدد. تحقق من اتصال المحاكي وأعد المحاولة.');
+    } on FirebaseAuthException catch (e) {
+      throw StateError(_firebaseMessage(e));
+    } finally {
+      closed = true;
+      if (debugAndroid) {
+        await auth
+            .setSettings(appVerificationDisabledForTesting: false)
+            .timeout(const Duration(seconds: 5));
+      }
+    }
+  }
+
   // ════════════════════════════════════════════════════════════
   // 🔐 VERIFY OTP: يتحقق إما من Firebase أو من كود الواتساب
   // ════════════════════════════════════════════════════════════
@@ -207,13 +269,16 @@ class QuickConnectOtpService {
     }
 // ── 1. إذا كان التوثيق عبر رقم تجريبي لفايربيز ──
     if (verificationId.startsWith('fb_test_')) {
-      if (verificationId == 'fb_test_auto_verified') {
-        return 'firebase_phone_verified';
+      if (!isFirebaseTestPhone(phone)) {
+        throw const OtpVerificationRejected(
+            'جلسة الاختبار غير صالحة لهذا الرقم.');
       }
       if (verificationId == 'fb_test_web') {
         if (_webConfirmationResult != null) {
           try {
-            await _webConfirmationResult!.confirm(cleanCode);
+            await _webConfirmationResult!
+                .confirm(cleanCode)
+                .timeout(const Duration(seconds: 25));
             return 'firebase_phone_verified';
           } on FirebaseAuthException catch (e) {
             if (e.code == 'invalid-verification-code') {
@@ -232,13 +297,23 @@ class QuickConnectOtpService {
           verificationId: actualVerificationId,
           smsCode: cleanCode,
         );
-        await FirebaseAuth.instance.signInWithCredential(credential);
+        await FirebaseAuth.instance
+            .signInWithCredential(credential)
+            .timeout(const Duration(seconds: 25));
         return 'firebase_phone_verified';
       } on FirebaseAuthException catch (e) {
         if (e.code == 'invalid-verification-code') {
           throw const OtpVerificationRejected('رمز التحقق التجريبي غير صحيح');
         }
-        throw OtpVerificationRejected(e.message ?? 'فشل التحقق التجريبي');
+        if (e.code == 'session-expired' ||
+            e.code == 'invalid-verification-id') {
+          throw const OtpVerificationRejected(
+              'انتهت جلسة الاختبار. اطلب رمزًا جديدًا.');
+        }
+        throw OtpVerificationRejected(_firebaseMessage(e));
+      } on TimeoutException {
+        throw const OtpVerificationRejected(
+            'انتهت مهلة التحقق. راجع الاتصال وأعد المحاولة.');
       } catch (e) {
         if (e is OtpVerificationRejected) rethrow;
         throw OtpVerificationRejected('خطأ في التحقق التجريبي: $e');

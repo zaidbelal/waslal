@@ -1,8 +1,8 @@
+import 'package:wissal/core/utils/firestore_feedback.dart';
 import 'package:wissal/core/utils/ledger_money.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../../../../core/constants/app_colors.dart';
 import '../../../../../core/constants/app_radius.dart';
 import '../models/order_model.dart';
@@ -19,18 +19,18 @@ class OrderStatusScreen extends StatefulWidget {
 }
 
 class _OrderStatusScreenState extends State<OrderStatusScreen> {
-  late final Stream<OrderModel?> _orderStream;
-  late final Stream<List<Map<String, dynamic>>> _returnsStream;
+  late Stream<OrderModel?> _orderStream;
+  late Stream<List<Map<String, dynamic>>> _returnsStream;
 
   @override
   void initState() {
     super.initState();
+    _subscribe();
+  }
+
+  void _subscribe() {
     _orderStream = OrdersService.watchOrder(widget.order.id);
-    _returnsStream = FirebaseFirestore.instance
-        .collection('order_returns')
-        .where('order_id', isEqualTo: widget.order.id)
-        .snapshots()
-        .map((snap) => snap.docs.map((d) => d.data()).toList());
+    _returnsStream = OrdersService.watchOrderReturns(widget.order.id);
   }
 
   @override
@@ -45,6 +45,11 @@ class _OrderStatusScreenState extends State<OrderStatusScreen> {
           initialData: const [],
           builder: (context, returnsSnap) {
             final returns = returnsSnap.data ?? const [];
+            final error = snapshot.error ?? returnsSnap.error;
+            final live = snapshot.connectionState == ConnectionState.active &&
+                returnsSnap.connectionState == ConnectionState.active &&
+                snapshot.data != null &&
+                error == null;
             return Scaffold(
               backgroundColor: context.bgPage,
               body: SafeArea(
@@ -103,12 +108,29 @@ class _OrderStatusScreenState extends State<OrderStatusScreen> {
                                 ),
                               ),
                             ),
-                            if (current.status == OrderStatus.pending) ...[
+                            if (!snapshot.hasError &&
+                                snapshot.data != null &&
+                                current.status == OrderStatus.pending) ...[
                               const SizedBox(height: 12),
                               _CancelButton(order: current),
                             ],
                             const SizedBox(height: 8),
-                            _LiveIndicator(snapshot: snapshot),
+                            if (error != null)
+                              TextButton.icon(
+                                onPressed: () => setState(_subscribe),
+                                icon: const Icon(Icons.refresh_rounded),
+                                label: Text(readFailure(
+                                    error,
+                                    snapshot.hasError
+                                        ? 'حالة الطلب'
+                                        : 'المرتجعات')),
+                              )
+                            else if (live)
+                              const _LiveIndicator()
+                            else if (snapshot.connectionState ==
+                                    ConnectionState.active &&
+                                snapshot.data == null)
+                              const Text('لم يعد هذا الطلب متاحًا.'),
                           ],
                         ),
                       ),
@@ -1129,8 +1151,7 @@ class _CancelButtonState extends State<_CancelButton> {
 // LIVE INDICATOR
 // ══════════════════════════════════════════════════════
 class _LiveIndicator extends StatelessWidget {
-  final AsyncSnapshot snapshot;
-  const _LiveIndicator({required this.snapshot});
+  const _LiveIndicator();
 
   @override
   Widget build(BuildContext context) {

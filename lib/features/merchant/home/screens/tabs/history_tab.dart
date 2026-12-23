@@ -1,3 +1,4 @@
+import 'package:wissal/core/utils/firestore_feedback.dart';
 import 'package:wissal/core/utils/ledger_money.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -19,275 +20,159 @@ class HistoryTab extends ConsumerStatefulWidget {
   ConsumerState<HistoryTab> createState() => _HistoryTabState();
 }
 
+typedef _HistoryDoc = DocumentSnapshot<Map<String, dynamic>>;
+typedef _HistoryPage<T> = ({List<T> rows, _HistoryDoc? last});
+
 class _HistoryTabState extends ConsumerState<HistoryTab> {
-  Key _key = UniqueKey();
-  static const _historyStatuses = ['delivered', 'returned', 'return_requested'];
-  Stream<List<OrderModel>>? _ordersStream;
-  Stream<List<Map<String, dynamic>>>? _returnsStream;
-  String? _cachedUid;
-  static const int _ordersStreamLimit = 200;
-  static const int _returnsStreamLimit = 100;
-  static const int _historyPageSize = 50;
-  DocumentSnapshot<Map<String, dynamic>>? _ordersCursor;
-  DocumentSnapshot<Map<String, dynamic>>? _returnsCursor;
-  final Map<String, OrderModel> _olderOrders = {};
-  final Map<String, ReturnInvoiceModel> _olderReturns = {};
-  bool _hasMoreOrders = true;
-  bool _hasMoreReturns = true;
+  static const _ordersLimit = 200;
+  static const _returnsLimit = 100;
+  static const _pageSize = 50;
+  int _generation = 0;
+  String? _uid;
+  late Stream<_HistoryPage<OrderModel>> _orders;
+  late Stream<_HistoryPage<ReturnInvoiceModel>> _returns;
+  _HistoryDoc? _olderOrderCursor;
+  _HistoryDoc? _olderReturnCursor;
+  final _olderOrders = <String, OrderModel>{};
+  final _olderReturns = <String, ReturnInvoiceModel>{};
+  bool _hasMoreOrders = true, _hasMoreReturns = true;
   bool _isLoadingMore = false;
   String? _loadMoreError;
 
-  void _initStreams() {
-    final uid = AppStorage.userId ?? '';
-    if (_cachedUid != null && _cachedUid != uid) {
-      _ordersCursor = null;
-      _returnsCursor = null;
-      _olderOrders.clear();
-      _olderReturns.clear();
-      _hasMoreOrders = true;
-      _hasMoreReturns = true;
-      _loadMoreError = null;
-    }
-    _cachedUid = uid;
-    _ordersStream =
-        OrdersService.watchMerchantOrdersByStatuses(uid, _historyStatuses);
-    _returnsStream = OrdersService.watchMerchantReturns(uid);
+  _HistoryPage<T> _decode<T>(
+    QuerySnapshot<Map<String, dynamic>> page,
+    T Function(Map<String, dynamic>) parse,
+  ) {
+    return (
+      rows: [
+        for (final d in page.docs) parse({...d.data(), 'id': d.id})
+      ],
+      last: page.docs.lastOrNull,
+    );
   }
 
-  void _refresh() {
-    setState(() {
-      _key = UniqueKey();
-      _ordersCursor = null;
-      _returnsCursor = null;
-      _olderOrders.clear();
-      _olderReturns.clear();
-      _hasMoreOrders = true;
-      _hasMoreReturns = true;
-      _loadMoreError = null;
-      _initStreams();
-    });
+  void _subscribe(String uid) {
+    _uid = uid;
+    _generation++;
+    _olderOrders.clear();
+    _olderReturns.clear();
+    _olderOrderCursor = null;
+    _olderReturnCursor = null;
+    _hasMoreOrders = _hasMoreReturns = true;
+    _isLoadingMore = false;
+    _loadMoreError = null;
+    _orders = OrdersService.merchantHistoryQuery(uid)
+        .limit(_ordersLimit)
+        .snapshots()
+        .map((page) => _decode(page, OrderModel.fromJson));
+    _returns = OrdersService.merchantReturnsQuery(uid)
+        .limit(_returnsLimit)
+        .snapshots()
+        .map((page) => _decode(page, ReturnInvoiceModel.fromMap));
   }
 
-  Future<void> _loadMore(String merchantId) async {
-    if (_isLoadingMore ||
-        merchantId.isEmpty ||
-        (!_hasMoreOrders && !_hasMoreReturns)) {
-      return;
-    }
+  void _refresh() => setState(() => _uid = null);
+
+  Future<_HistoryPage<T>> _next<T>(
+    Query<Map<String, dynamic>> query,
+    _HistoryDoc cursor,
+    T Function(Map<String, dynamic>) parse,
+  ) async {
+    final page = await query
+        .startAfterDocument(cursor)
+        .limit(_pageSize)
+        .get(const GetOptions(source: Source.server))
+        .timeout(const Duration(seconds: 15));
+    return _decode(page, parse);
+  }
+
+  Future<void> _loadMore(
+      String uid, _HistoryDoc? ordersAfter, _HistoryDoc? returnsAfter) async {
+    if (_isLoadingMore || (ordersAfter == null && returnsAfter == null)) return;
+    final generation = _generation;
+    bool current() =>
+        mounted && _generation == generation && AppStorage.userId == uid;
     setState(() {
       _isLoadingMore = true;
       _loadMoreError = null;
     });
+    // Only advance a cursor after that page was decoded and added.
+    Future<void> moreOrders(_HistoryDoc cursor) async {
+      final page = await _next(
+          OrdersService.merchantHistoryQuery(uid), cursor, OrderModel.fromJson);
+      if (!current()) return;
+      for (final row in page.rows) {
+        _olderOrders[row.id] = row;
+      }
+      _olderOrderCursor = page.last;
+      _hasMoreOrders = page.rows.length == _pageSize;
+    }
+
+    Future<void> moreReturns(_HistoryDoc cursor) async {
+      final page = await _next(OrdersService.merchantReturnsQuery(uid), cursor,
+          ReturnInvoiceModel.fromMap);
+      if (!current()) return;
+      for (final row in page.rows) {
+        _olderReturns[row.id] = row;
+      }
+      _olderReturnCursor = page.last;
+      _hasMoreReturns = page.rows.length == _pageSize;
+    }
 
     try {
-      final ordersFuture = _hasMoreOrders
-          ? _fetchNextOrdersPage(merchantId)
-          : Future<QuerySnapshot<Map<String, dynamic>>?>.value(null);
-      final returnsFuture = _hasMoreReturns
-          ? _fetchNextReturnsPage(merchantId)
-          : Future<QuerySnapshot<Map<String, dynamic>>?>.value(null);
-      final pages = await Future.wait([ordersFuture, returnsFuture]);
-      if (!mounted) return;
-
-      final orderPage = pages[0];
-      if (orderPage != null) {
-        if (orderPage.docs.isNotEmpty) {
-          _ordersCursor = orderPage.docs.last;
-          for (final doc in orderPage.docs) {
-            final order = OrderModel.fromJson({'id': doc.id, ...doc.data()});
-            _olderOrders[order.id] = order;
-          }
-        }
-        _hasMoreOrders = orderPage.docs.length == _historyPageSize;
-      }
-
-      final returnsPage = pages[1];
-      if (returnsPage != null) {
-        if (returnsPage.docs.isNotEmpty) {
-          _returnsCursor = returnsPage.docs.last;
-          for (final doc in returnsPage.docs) {
-            final item =
-                ReturnInvoiceModel.fromMap({'id': doc.id, ...doc.data()});
-            _olderReturns[item.id] = item;
-          }
-        }
-        _hasMoreReturns = returnsPage.docs.length == _historyPageSize;
-      }
-
-      setState(() => _isLoadingMore = false);
-    } catch (error, stackTrace) {
-      if (!mounted) return;
-      debugPrint('Failed to load older merchant history: $error');
-      debugPrintStack(stackTrace: stackTrace);
-      setState(() {
-        _loadMoreError = 'تعذر تحميل السجل الأقدم. أعد المحاولة.';
-        _isLoadingMore = false;
-      });
+      await Future.wait([
+        if (ordersAfter != null) moreOrders(ordersAfter),
+        if (returnsAfter != null) moreReturns(returnsAfter),
+      ]);
+    } catch (error) {
+      if (current()) _loadMoreError = readFailure(error, 'السجل الأقدم');
+    } finally {
+      if (current()) setState(() => _isLoadingMore = false);
     }
-  }
-
-  Future<QuerySnapshot<Map<String, dynamic>>?> _fetchNextOrdersPage(
-    String merchantId,
-  ) async {
-    Query<Map<String, dynamic>> query = FirebaseFirestore.instance
-        .collection('orders')
-        .where('merchant_id', isEqualTo: merchantId)
-        .where('financial_safe', isEqualTo: true)
-        .where('status', whereIn: _historyStatuses)
-        .orderBy('created_at', descending: true);
-
-    if (_ordersCursor == null) {
-      final seedDocs = await query
-          .limit(_ordersStreamLimit)
-          .get(const GetOptions(source: Source.serverAndCache));
-      if (seedDocs.docs.length < _ordersStreamLimit) {
-        _hasMoreOrders = false;
-        return seedDocs;
-      }
-      _ordersCursor = seedDocs.docs.last;
-    }
-
-    final nextDocs = await query
-        .startAfterDocument(_ordersCursor!)
-        .limit(_historyPageSize)
-        .get(const GetOptions(source: Source.serverAndCache));
-    if (nextDocs.docs.isNotEmpty) {
-      _ordersCursor = nextDocs.docs.last;
-    }
-    _hasMoreOrders = nextDocs.docs.length == _historyPageSize;
-    return nextDocs;
-  }
-
-  Future<QuerySnapshot<Map<String, dynamic>>?> _fetchNextReturnsPage(
-    String merchantId,
-  ) async {
-    Query<Map<String, dynamic>> query = FirebaseFirestore.instance
-        .collection('order_returns')
-        .where('merchant_id', isEqualTo: merchantId)
-        .orderBy('created_at', descending: true);
-
-    if (_returnsCursor == null) {
-      final seedDocs = await query
-          .limit(_returnsStreamLimit)
-          .get(const GetOptions(source: Source.serverAndCache));
-      if (seedDocs.docs.length < _returnsStreamLimit) {
-        _hasMoreReturns = false;
-        return seedDocs;
-      }
-      _returnsCursor = seedDocs.docs.last;
-    }
-
-    final nextDocs = await query
-        .startAfterDocument(_returnsCursor!)
-        .limit(_historyPageSize)
-        .get(const GetOptions(source: Source.serverAndCache));
-    if (nextDocs.docs.isNotEmpty) {
-      _returnsCursor = nextDocs.docs.last;
-    }
-    _hasMoreReturns = nextDocs.docs.length == _historyPageSize;
-    return nextDocs;
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _initStreams();
   }
 
   @override
   Widget build(BuildContext context) {
     final uid = AppStorage.userId ?? '';
-    if (_cachedUid != uid || _ordersStream == null) {
-      _initStreams();
+    if (uid.isEmpty) {
+      _uid = null;
+      return const Center(child: Text('سجّل الدخول لعرض السجل.'));
     }
-
-    return StreamBuilder<List<OrderModel>>(
-      key: _key,
-      stream: _ordersStream,
+    if (_uid != uid) _subscribe(uid);
+    return StreamBuilder<_HistoryPage<OrderModel>>(
+      key: ValueKey(_generation),
+      stream: _orders,
       builder: (context, orderSnap) {
-        if (orderSnap.hasError) {
-          return Scaffold(
-            backgroundColor: context.bgPage,
-            body: RefreshIndicator(
-              color: AppColors.primary,
-              onRefresh: () async => _refresh(),
-              child: ListView(
-                children: [
-                  SizedBox(height: MediaQuery.of(context).size.height * 0.3),
-                  Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.sync_problem_rounded,
-                            size: 72, color: Colors.grey[300]),
-                        const SizedBox(height: 16),
-                        Text('تعذر جلب السجل حالياً',
-                            style: TextStyle(
-                                fontFamily: 'Cairo',
-                                fontSize: 16,
-                                fontWeight: FontWeight.w700,
-                                color: context.textPrimary)),
-                        const SizedBox(height: 6),
-                        Text('تحقق من الاتصال بالشبكة أو اضغط لتحديث البيانات',
-                            style: TextStyle(
-                                fontFamily: 'Cairo',
-                                fontSize: 13,
-                                color: context.textSecondary)),
-                        const SizedBox(height: 24),
-                        ElevatedButton.icon(
-                          onPressed: _refresh,
-                          icon: const Icon(Icons.refresh_rounded, size: 18),
-                          label: const Text('تحديث البيانات',
-                              style: TextStyle(
-                                  fontFamily: 'Cairo',
-                                  fontWeight: FontWeight.w700)),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppColors.primary,
-                            foregroundColor: Colors.white,
-                            shape: const StadiumBorder(),
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 28, vertical: 12),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
-        }
-
-        if (orderSnap.connectionState == ConnectionState.waiting) {
-          return Scaffold(
-            backgroundColor: context.bgPage,
-            body: const Center(
-                child: CircularProgressIndicator(color: AppColors.primary)),
-          );
-        }
-
-        final orderDocs = orderSnap.data ?? [];
         final ordersById = <String, OrderModel>{
-          ..._olderOrders,
-          for (final order in orderDocs) order.id: order,
+          if (!orderSnap.hasError) ..._olderOrders,
+          for (final order in orderSnap.data?.rows ?? const <OrderModel>[])
+            order.id: order,
         };
-        final orders = ordersById.values
-            .where((o) =>
-                o.status == OrderStatus.delivered ||
-                o.status == OrderStatus.returned ||
-                o.status == OrderStatus.returnRequested)
-            .toList();
-
-        // الاستماع لفواتير المرتجعات المقبولة
-        return StreamBuilder<List<Map<String, dynamic>>>(
-          stream: _returnsStream,
+        final orders = ordersById.values.toList();
+        return StreamBuilder<_HistoryPage<ReturnInvoiceModel>>(
+          stream: _returns,
           builder: (context, returnSnap) {
-            final rawReturns = returnSnap.data ?? [];
+            final waiting =
+                orderSnap.connectionState == ConnectionState.waiting ||
+                    returnSnap.connectionState == ConnectionState.waiting;
+            final error = orderSnap.error ?? returnSnap.error;
+            final ordersAfter = _hasMoreOrders && !orderSnap.hasError
+                ? _olderOrderCursor ??
+                    (orderSnap.data?.rows.length == _ordersLimit
+                        ? orderSnap.data?.last
+                        : null)
+                : null;
+            final returnsAfter = _hasMoreReturns && !returnSnap.hasError
+                ? _olderReturnCursor ??
+                    (returnSnap.data?.rows.length == _returnsLimit
+                        ? returnSnap.data?.last
+                        : null)
+                : null;
             final returnsById = <String, ReturnInvoiceModel>{
-              ..._olderReturns,
-              for (final rawReturn in rawReturns)
-                rawReturn['id'].toString():
-                    ReturnInvoiceModel.fromMap(rawReturn),
+              if (!returnSnap.hasError) ..._olderReturns,
+              for (final item
+                  in returnSnap.data?.rows ?? const <ReturnInvoiceModel>[])
+                item.id: item,
             };
             final returnInvoices = returnsById.values
                 .where((r) =>
@@ -313,23 +198,43 @@ class _HistoryTabState extends ConsumerState<HistoryTab> {
               body: SafeArea(
                 child: Column(
                   children: [
-                    _HistoryHeader.from(orders, returnInvoices),
-                    if (combinedItems.isEmpty)
+                    if (waiting)
+                      const LinearProgressIndicator()
+                    else if (error == null)
+                      _HistoryHeader.from(orders, returnInvoices),
+                    if (error != null)
+                      Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(children: [
+                          Text(
+                              readFailure(
+                                  error,
+                                  orderSnap.hasError
+                                      ? 'سجل الطلبات'
+                                      : 'فواتير المرتجعات'),
+                              textAlign: TextAlign.center),
+                          TextButton.icon(
+                            onPressed: _refresh,
+                            icon: const Icon(Icons.refresh_rounded),
+                            label: const Text('تحديث البيانات'),
+                          ),
+                        ]),
+                      ),
+                    if (combinedItems.isEmpty && !waiting && error == null)
                       const Expanded(child: _EmptyHistory())
-                    else
+                    else if (combinedItems.isNotEmpty)
                       Expanded(
                         child: RefreshIndicator(
                           color: AppColors.primary,
                           onRefresh: () async => _refresh(),
                           child: _OrdersList(
                             items: combinedItems,
-                            hasMore: (_hasMoreOrders &&
-                                    orderDocs.length >= _ordersStreamLimit) ||
-                                (_hasMoreReturns &&
-                                    rawReturns.length >= _returnsStreamLimit),
+                            hasMore:
+                                ordersAfter != null || returnsAfter != null,
                             isLoadingMore: _isLoadingMore,
                             loadMoreError: _loadMoreError,
-                            onLoadMore: () => _loadMore(uid),
+                            onLoadMore: () =>
+                                _loadMore(uid, ordersAfter, returnsAfter),
                           ),
                         ),
                       ),
