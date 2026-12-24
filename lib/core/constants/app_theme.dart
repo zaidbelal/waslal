@@ -8,6 +8,7 @@ import 'app_text_styles.dart';
 // Keep both imports while local and CI Flutter versions straddle the 3.44 transition builder move.
 // ignore: unnecessary_import
 import 'package:flutter/cupertino.dart';
+
 // مزود إدارة مظهر التطبيق (داكن/فاتح)
 final themeProvider = StateProvider<ThemeMode>((ref) {
   final savedTheme = AppStorage.themeMode;
