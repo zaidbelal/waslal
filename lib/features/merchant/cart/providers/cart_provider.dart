@@ -230,6 +230,27 @@ class CartNotifier extends StateNotifier<Map<String, CartItem>> {
   }
 
   Future<void> get ready => _loadFuture;
+
+  bool setAssistantQuantity(CartItem fresh, int requested) {
+    final key = fresh.cartKey;
+    final old = state[key];
+    if (old == null || requested < 1 || requested > _maxUnitsAllowedFor(fresh, ignoreKey: key)) return false;
+    if (old.quantity == requested) return true;
+    state = {...state, key: fresh.copyWith(quantity:requested)};
+    _save();
+    return true;
+  }
+
+  // Only undo the exact snapshot produced by this command. A later manual
+  // edit (even one on another line) always wins.
+  bool undoAssistantEdit(Map<String, CartItem> expected,
+      Map<String, CartItem> previous) {
+    if (!_isLoaded || !identical(state, expected)) return false;
+    state = Map<String, CartItem>.of(previous);
+    _save();
+    return true;
+  }
+
   void addItem(
     ProductModel product,
     int quantity, {

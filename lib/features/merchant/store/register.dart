@@ -138,7 +138,45 @@ class _RegisterState extends State<Register> {
             })));
   }
 
-  Future<void> checkout(List<RowData> items, int total, bool credit) async {
+  void park() {
+    if (saving || basket.isEmpty) return;
+    if (s.drafts.length >= 12) {
+      toast(context, 'استكمل إحدى الفواتير المعلّقة أولًا');
+      return;
+    }
+    setState(() {
+      s.drafts.add(Map.of(basket));
+      basket.clear();
+      query = '';
+      search.clear();
+    });
+    toast(context, 'عُلّقت مؤقتًا لهذه الجلسة فقط، دون خصم أي مخزون.');
+  }
+
+  Future<void> restore() async {
+    final generation = s.generation;
+    final index = await showModalBottomSheet<int>(context: context, showDragHandle: true,
+      builder: (ctx) => SafeArea(child: ListView(shrinkWrap: true, padding: const EdgeInsets.all(15),
+        children: [
+          heading('الفواتير المعلّقة لهذه الجلسة'),
+          const Text('لا يُحجز المخزون. ستُراجع الكميات بأسعار الكاشير الحالية.'),
+          for (int k = 0; k < s.drafts.length; k++)
+            ListTile(title: Text('فاتورة ${k+1} • ${s.drafts[k].length} أصناف'),
+              subtitle: Text(s.catalog.where((i) => s.drafts[k].containsKey(i['id']))
+                  .take(3).map((v) => v['name']).join('، ')),
+              onTap: () => Navigator.pop(ctx, k)),
+        ])));
+    if (!mounted || !s.valid(generation) || index == null || index >= s.drafts.length) return;
+    setState(() {
+      final resumed = s.drafts.removeAt(index);
+      if (basket.isNotEmpty) s.drafts.add(Map.of(basket));
+      basket..clear()..addAll(resumed);
+      query = '';
+      search.clear();
+    });
+  }
+
+  Future<void> checkout(List<RowData> items, int total, bool credit, {bool split = false}) async {
     if (saving || s.busy || !s.opened || items.isEmpty) return;
     final shift = s.shift['id'];
     final store = s.scope;
@@ -154,8 +192,19 @@ class _RegisterState extends State<Register> {
       if (credit) {
         customer = await pickCustomer();
         if (customer == null || !mounted) return;
-        if (!await confirm(context, 'تسجيل بيع آجل',
-            'إضافة ${money(total)} ر.ي إلى حساب ${customer['name']} وخصم البضاعة من المخزون؟',
+        if (split) {
+          final result = await ask(context, 'تقسيم المبلغ', ['المقبوض نقدًا بالريال'],
+            help: 'الإجمالي ${money(total)} ر.ي • الباقي سيُسجّل على الدفتر.',
+            numeric: {0}, action: 'مراجعة',
+            validate: (v) {
+              final cash = amount(v.first) ?? 0;
+              return cash > 0 && cash < total ? null : 'أدخل مبلغًا موجبًا أقل من الإجمالي';
+            });
+          if (!mounted || result == null) return;
+          paid = amount(result.first)!;
+        }
+        if (!await confirm(context, split ? 'مراجعة الدفع المقسّم' : 'تسجيل بيع آجل',
+            '${split ? 'نقدًا ${money(paid)} ر.ي\n' : ''}إضافة ${money(split ? total-paid : total)} ر.ي إلى حساب ${customer['name']} وخصم البضاعة من المخزون؟',
             action: 'تسجيل الدين')) return;
       } else {
         String input = (total / 100).toStringAsFixed(2);
@@ -214,7 +263,7 @@ class _RegisterState extends State<Register> {
             {'id': i['id'], 'qty': basket[i['id']], 'price': i['price']}
         ]
       };
-      if (await commit(context, s, 'sale', body) && mounted) {
+      if (await commit(context, s, split ? 'split' : 'sale', body) && mounted) {
         setState(() {
           basket.clear();
           query = '';
@@ -252,6 +301,12 @@ class _RegisterState extends State<Register> {
                 ArabicNormalizer.normalize(i['name']).contains(key) ||
                 i['barcode'] == digits(query)))
         .toList();
+    if (query.trim().isEmpty && s.own) {
+      final best = rows(s.data['best']).map((e) => e['id']).toList();
+      final hits = {for (final i in found) if (best.contains(i['id'])) i['id']: i};
+      found.removeWhere((i) => hits.containsKey(i['id']));
+      found.insertAll(0, best.map((id) => hits[id]).whereType<RowData>());
+    }
     final list = [...selected, ...found];
     final total =
         selected.fold<int>(0, (n, i) => n + val(i['price']) * basket[i['id']]!);
@@ -270,6 +325,9 @@ class _RegisterState extends State<Register> {
         child: Scaffold(
             backgroundColor: c.bgPage,
             appBar: AppBar(title: const Text('الكاشير'), actions: [
+              if (basket.isNotEmpty)
+                IconButton(tooltip: 'تعليق الفاتورة', onPressed: saving ? null : park,
+                    icon: const Icon(Icons.pause_circle_outline)),
               IconButton(
                   tooltip: 'مسح الباركود',
                   icon: const Icon(Icons.qr_code_scanner_rounded),
@@ -290,6 +348,9 @@ class _RegisterState extends State<Register> {
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                               ...notices(c, s),
+                              if (s.drafts.isNotEmpty)
+                                tile(c, 'المعلّقة • ${s.drafts.length}', 'استكمال فاتورة أو تبديلها',
+                                    Icons.pending_actions, tap: saving ? null : restore),
                               TextField(
                                   controller: search,
                                   onChanged: (t) => setState(() => query = t),
@@ -346,6 +407,10 @@ class _RegisterState extends State<Register> {
                     color: c.bgCard,
                     child: Column(mainAxisSize: MainAxisSize.min, children: [
                       line(c, 'الإجمالي', '${money(total)} ر.ي'),
+                      if (s.roles['credit'] == true && val(s.data['deskVersion']) >= 2)
+                        TextButton.icon(onPressed: disabled || s.offline || s.queue.isNotEmpty
+                            ? null : () => checkout(selected, total, true, split: true),
+                          icon: const Icon(Icons.call_split_rounded), label: const Text('تقسيم بين النقد والدفتر')),
                       Row(children: [
                         Expanded(
                             child: action(

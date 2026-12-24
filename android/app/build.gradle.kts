@@ -14,6 +14,14 @@ if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(FileInputStream(keystorePropertiesFile))
 }
 
+val localProperties = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.isFile) file.inputStream().use { load(it) }
+}
+val mapsApiKey = providers.environmentVariable("MAPS_API_KEY").orNull
+    ?.takeIf { it.isNotBlank() }
+    ?: localProperties.getProperty("MAPS_API_KEY", "")
+
 android {
     namespace = "com.zaidsalaapp.sala"
     compileSdk = 36
@@ -36,6 +44,7 @@ android {
     }
 
     defaultConfig {
+        manifestPlaceholders["MAPS_API_KEY"] = mapsApiKey
         applicationId = "com.zaidsalaapp.sala"
         minSdk = flutter.minSdkVersion
         targetSdk = 36

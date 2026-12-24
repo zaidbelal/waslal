@@ -19,12 +19,28 @@ import '../products/services/products_service.dart';
 import '../products/widgets/product_details_sheet.dart';
 import '../widgets/search_results_view.dart';
 import 'privacy.dart';
+import 'package:flutter_tts/flutter_tts.dart';
+import 'package:speech_to_text/speech_to_text.dart' as speech;
+import 'package:pdf/widgets.dart' as pw;
+import 'package:printing/printing.dart';
+import '../../../core/models/product_unit.dart';
+import '../cart/providers/cart_provider.dart';
+import '../cart/models/cart_item_model.dart';
+import '../cart/screens/cart_screen.dart';
+import '../orders/models/order_model.dart';
+import '../orders/services/orders_service.dart' show OrdersService;
+import '../../../core/services/realtime_hub.dart' show merchantOrdersProvider, merchantOrdersFailureProvider;
+import '../../../core/services/catalog_service.dart' show productsProvider;
+import 'dart:math' as math;
 
 part 'desk.dart';
 part 'register.dart';
 part 'stock.dart';
 part 'insights.dart';
 part 'team.dart';
+part 'zaza.dart';
+part 'commands.dart';
+part 'operations.dart';
 
 typedef RowData = Map<String, dynamic>;
 RowData obj(dynamic raw) => raw is RowData
@@ -125,6 +141,8 @@ class Shop extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  // Drafts are never submitted as part of the offline queue.
+  final drafts = <Map<String,int>>[];
   List<RowData> queue = [];
   StreamSubscription<User?>? _auth;
   StreamSubscription<List<ConnectivityResult>>? _net;
@@ -216,6 +234,7 @@ class Shop extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> switchTo(String target) async {
     final g = ++generation;
     savings.clear();
+    drafts.clear();
     owner = target;
     warning = '';
     status = '';
@@ -479,6 +498,7 @@ class Shop extends ChangeNotifier with WidgetsBindingObserver {
       if (queue.length == 1) await removeFailure(current);
       return false;
     }
+    if (kind == 'close' && current == null) drafts.clear();
     status = current != null
         ? 'محفوظ على الجهاز بانتظار التأكيد. لا تُعد الإدخال.'
         : 'تم التأكيد • ' + id.substring(id.length - 6);

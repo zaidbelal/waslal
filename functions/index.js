@@ -5988,3 +5988,4 @@ exports.ledgerDaySummary = onCall({region:"us-central1"},async request=>{
 Object.assign(exports, require("./operations")({db, requireActiveRole, contentId}));
 
 Object.assign(exports, require("./merchant_desk")({db, contentId}));
+exports.zazaIntent = require("./zaza_intent")(db);

@@ -96,12 +96,25 @@ List<Widget> team(BuildContext c, Shop s) {
                           amount(v.first) == null ? 'أدخل قيمة صحيحة' : null);
                   if (v == null || !c.mounted) return;
                   final actual = amount(v.first)!;
+                  if (s.drafts.isNotEmpty && !await confirm(c,'فواتير معلّقة',
+                      'لديك ${s.drafts.length} فواتير مؤقتة لم تُبع بعد. ستفقدها إذا أغلقت الوردية.',
+                      action:'متابعة') ) return;
+                  if(!c.mounted) return;
+                  String reason = '';
+                  if (actual != expected) {
+                    final explanation = await ask(c, 'فرق الصندوق', ['سبب الفرق'],
+                        help: 'الفرق ${money(actual-expected)} ر.ي');
+                    if (!c.mounted || explanation == null) return;
+                    reason = explanation.first;
+                  }
                   if (await confirm(c, 'تأكيد تسليم الوردية',
                           'المتوقع ${money(expected)} ر.ي\nالفعلي ${money(actual)} ر.ي\nالفرق ${money(actual - expected)} ر.ي',
                           action: 'إغلاق') &&
                       c.mounted) {
                     await commit(c, s, 'close', {
                       'actual': actual,
+                      'reason': reason,
+                      'expected': expected,
                       'shift': sh['id'],
                       'count': sh['count'],
                       'expense': sh['expense']
@@ -213,14 +226,31 @@ List<Widget> activity(BuildContext c, Shop s) => [
             '${kindTitle(x['kind'])} • ${x['staff']}${x['voided'] == true ? ' • ملغاة' : ''}',
             [
               stamp(x['at']),
+              if (x['category'] != null) x['category'],
               if (x['title'] != null) x['title'],
-              if (x['method'] != null) x['method'] == 'cash' ? 'نقدًا' : 'آجل',
+              if (x['reason'] != null && x['reason'] != '') x['reason'],
+              if (x['partial'] == true) x['fullyReturned'] == true ? 'مرتجعة' : 'مرتجع جزئي',
+              if (x['method'] != null) x['method'] == 'cash' ? 'نقدًا' : x['method'] == 'split' ? 'نقدي وآجل' : 'آجل',
               if (x['amount'] != null) money(x['amount']) + ' ر.ي',
               if (x['difference'] != null)
                 'فرق الصندوق ' + money(x['difference'])
             ].join('  •  '),
-            Icons.receipt_long_outlined, tap: () async {
-          final reverse = x['kind'] == 'sale' &&
+            Icons.receipt_long_outlined,
+            trailing: x['kind'] == 'sale' ? PopupMenuButton<String>(
+              onSelected: (key) async {
+                if (key == 'pdf') {
+                  await _receipt(c, x);
+                } else {
+                  await _partial(c, s, x);
+                }
+              }, itemBuilder: (_) => [
+                const PopupMenuItem(value: 'pdf', child: Text('مشاركة الفاتورة PDF')),
+                if (x['method'] == 'cash' && x['voided'] != true &&
+                    x['fullyReturned'] != true && x['day'] == s.today && val(s.data['deskVersion']) >= 2)
+                  const PopupMenuItem(value: 'return', child: Text('إرجاع صنف نقدي')),
+              ]) : null,
+            tap: () async {
+          final reverse = x['kind'] == 'sale' && x['partial'] != true &&
               x['voided'] != true &&
               x['day'] == s.today &&
               (x['actor'] != s.uid || s.opened && x['shift'] == s.shift['id']);
@@ -231,6 +261,7 @@ List<Widget> activity(BuildContext c, Shop s) => [
             x['id'],
             detail,
             if (x['amount'] != null) 'الإجمالي ${money(x['amount'])} ر.ي',
+            if (x['method'] == 'split') 'نقدًا ${money(x['cashPart'])} • على الدفتر ${money(x['creditPart'])}',
             if (x['paid'] != null)
               'الباقي ${money(val(x['paid']) - val(x['amount']))} ر.ي',
             if (reverse) 'يُعاد المخزون وتُعكس المبيعات والدين عند الإلغاء.'

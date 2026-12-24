@@ -75,12 +75,12 @@ module.exports=function shopModule({db,contentId}) {
    ]);
    const customers=people?rows(people).slice(0,150).map(v=>({id:v.id,name:v.name,
      ...(roles.own?{balance:Math.round(v.current_balance*100),due:v.due_on||""}:{})})):[];
-   return {...catalog,roles,today,shift:shift.data()||{},days:stats?rows(stats):[],
+   return {...catalog,deskVersion:2,zazaCloud:roles.own && process.env.ZAZA_OPENAI_ENABLED==="true",roles,today,shift:shift.data()||{},days:stats?rows(stats):[],
      needs:rows(wants).slice(0,100),moreNeeds:wants.size>100,people:customers,morePeople:!!people&&people.size>150,
      staff:staff?rows(staff):[],log:log?rows(log):[],moreLog:!!log&&log.size===40,area:system?.data()?.area||"",
      best:best?rows(best):[],profit:profit?rows(profit):[]};
  }
- async function ledger(tx,owner,uid,ref,customer,amount,items,now,reverse=false,actorName=""){
+ async function ledger(tx,owner,uid,ref,customer,amount,items,now,reverse=false,actorName="",cash=0){
    const cr=merchants.doc(id(customer)), sr=summaries.doc(owner);
    const [cc,ss,entry]=await Promise.all([tx.get(cr),tx.get(sr),tx.get(ref)]);
    if(!cc.exists||cc.get("merchant_id")!==owner||cc.get("is_deleted")===true)err("اختر عميلًا نشطًا من دفتر المتجر");
@@ -94,8 +94,8 @@ module.exports=function shopModule({db,contentId}) {
    }else{
      if(entry.exists)err("رقم القيد مستخدم من قبل");
      tx.create(ref,{id:ref.id,merchant_id:owner,customer_id:customer,actor_id:uid,actor_name:actorName,retail_sale:true,
-       type:"debt",amount:amount/100,notes:"فاتورة كاشير · "+ref.id.slice(-6),
-       items:items.map(i=>({name:i.name,quantity:i.qty,product_id:i.id,unit_label:i.unit,
+       type:"debt",amount:amount/100,notes:"فاتورة كاشير · "+ref.id.slice(-6)+(cash?" • المدفوع نقدًا "+cash/100+" ر.ي":""),
+       retail_cash:cash/100,items:cash?[]:items.map(i=>({name:i.name,quantity:i.qty,product_id:i.id,unit_label:i.unit,
        unit_price:i.price/100,unit_cost:i.cost/i.qty/100,subtotal:i.price*i.qty/100,carton_capacity:1})),
        balance_after:after/100,is_voided:false,created_at:F.serverTimestamp()});
    }
@@ -129,14 +129,16 @@ module.exports=function shopModule({db,contentId}) {
    }
    case "close": {
      const shift=await requireShift(),actual=number(a.actual);
-     if(a.count!==shift.count||a.expense!==shift.expense)err("تغيّرت الوردية. راجع الأرقام مرة أخرى");
+     if(a.count!==shift.count||a.expense!==shift.expense||(a.expected!=null&&a.expected!==shift.opening+shift.cash-shift.expense))err("تغيّرت الوردية. راجع الأرقام مرة أخرى");
      const expected=total(shift.opening+shift.cash-shift.expense);
-     Object.assign(note,{amount:actual,expected,difference:actual-expected,shift:shift.id});
+     Object.assign(note,{amount:actual,expected,difference:actual-expected,shift:shift.id,
+       reason:actual===expected?"":str(a.reason||"غير محدد",90)});
      tx.update(shiftRef,{open:false,closedAt:now,actual,expected,difference:actual-expected});break;
    }
    case "expense": {
      const shift=await requireShift(),amount=number(a.amount,1);
      note.amount=amount;note.title=str(a.title);note.shift=shift.id;
+     note.category=str(a.category||"أخرى",35);
      tx.update(shiftRef,{expense:F.increment(amount)});daily({expense:amount});break;
    }
    case "item": {
@@ -161,7 +163,7 @@ module.exports=function shopModule({db,contentId}) {
      tx.set(ref,{name,unit,barcode,price,low,expiry,target,qty:stock.qty,value:stock.value,
        revision:op.id,updated:now,...(delta>0?{purchase:a.cost}:{}),
        ...(!prev?{created:now}:{} )},{merge:true});
-     Object.assign(note,{title:name,qty:delta,item:ref.id});break;
+     Object.assign(note,{title:(a.audit?'جرد • ':'')+name,qty:delta,item:ref.id});break;
    }
    case "receive": {
      own();
@@ -196,13 +198,46 @@ module.exports=function shopModule({db,contentId}) {
      }
      tx.set(rec,{received,at:now});note.title="طلب "+orderId.slice(-6);note.qty=changes.size;break;
    }
+   case "partial": {
+     own();
+     const ref=c("ops").doc(id(a.sale));
+     const sale=(await tx.get(ref)).data();
+     if(!sale||sale.kind!=="sale"||sale.voided||sale.day!==today||sale.method!=="cash")
+       err("راجع فاتورة نقدية مؤكدة من اليوم");
+     shiftRef=c("shifts").doc(id(sale.actor));
+     const shift=await requireShift();
+     if(sale.shift!==shift.id)err("انتهت وردية الفاتورة");
+     const line=sale.lines.find(v=>v.id===id(a.item));
+     if(!line)err("هذا الصنف غير موجود بالفاتورة");
+     const back=number(line.returned||0);
+     if(a.previously!==back)err("تغيّر المرتجع. راجع الفاتورة");
+     const qty=number(a.qty,1,line.qty-back);
+     const item=c("items").doc(line.id),doc=await tx.get(item);
+     if(!doc.exists||doc.get("unit")!==line.unit)err("راجع وحدة المخزون");
+     const amount=total(line.price*qty);
+     // Cumulative rounding guarantees the last return restores the exact cost.
+     const cost=Math.round(line.cost*(back+qty)/line.qty)-Math.round(line.cost*back/line.qty);
+     const stock=stockAdd(doc.data(),qty,cost);
+     line.returned=back+qty;
+     const full=sale.lines.every(x=>x.qty===x.returned);
+     tx.update(item,{...stock,sold:F.increment(-qty),revision:op.id,updated:now});
+     tx.update(ref,{lines:sale.lines,partial:true,fullyReturned:full});
+     daily({cash:-amount,sales:-amount,cost:-cost,units:-qty,count:full?-1:0});
+     tx.update(shiftRef,{cash:F.increment(-amount),count:F.increment(full?-1:0)});
+     tx.set(c("days").doc(today).collection("sold").doc(line.id),
+       {name:line.name,units:F.increment(-qty),margin:F.increment(cost-amount)},{merge:true});
+     Object.assign(note,{sale:ref.id,amount,shift:shift.id,method:"cash",title:line.name,
+         lines:[{id:line.id,name:line.name,unit:line.unit,qty,price:line.price,cost}]});
+     break;
+   }
+   case "split":
    case "sale":
    case "void": {
      const reverse=kind==="void",sign=reverse?-1:1;
      if(reverse)own();
      const previous=reverse?c("ops").doc(id(a.sale)):null;
      const old=previous?(await tx.get(previous)).data():null;
-     if(reverse&&(!old||old.kind!=="sale"||old.voided||old.day!==today))err("يلزم بيع مؤكد من اليوم ووردية مفتوحة لإلغاء الفاتورة");
+     if(reverse&&(!old||old.kind!=="sale"||old.partial||old.voided||old.day!==today))err("يلزم بيع مؤكد من اليوم ووردية مفتوحة لإلغاء الفاتورة");
      if(reverse)shiftRef=c("shifts").doc(id(old.actor));
      const shift=await requireShift();
      if(reverse&&old.shift!==shift.id)err("انتهت وردية البيع");
@@ -223,9 +258,16 @@ module.exports=function shopModule({db,contentId}) {
      });
      const customer=reverse?old.customer:a.customer||"";
      if(customer&&!role.credit)err("ليست لديك صلاحية البيع الآجل","permission-denied");
-     if(customer)await ledger(tx,owner,uid,debt.doc("pos_"+(reverse?previous.id:op.id)),customer,amount,items,now,reverse,role.name);
-     const method=customer?"credit":"cash";
+     if(kind==="split"&&!customer)err("حدّد العميل قبل تقسيم الدفع");
+     const cash=reverse ? number(old.cashPart??(customer?0:amount),0,amount)
+       : kind==="split"?number(a.paid,1,amount-1):customer?0:amount;
+     const credit=amount-cash;
+     const method=credit===0?"cash":cash===0?"credit":"split";
+     if(credit>0)await ledger(tx,owner,uid,debt.doc("pos_"+(reverse?previous.id:op.id)),
+        customer,credit,items,now,reverse,role.name,cash);
      if(!reverse&&!customer)note.paid=number(a.paid,amount,Number.MAX_SAFE_INTEGER);
+     note.cashPart=cash;
+     note.creditPart=credit;
      for(let i=0;i<items.length;i++){
        const line=items[i],doc=docs[i];
        const stock=stockAdd(doc.data(),-sign*line.qty,-sign*line.cost);
@@ -235,8 +277,8 @@ module.exports=function shopModule({db,contentId}) {
          units:F.increment(sign*line.qty),margin:F.increment(sign*(line.price*line.qty-line.cost))},{merge:true});
      }
      if(reverse)tx.update(previous,{voided:true});
-     daily({[method]:amount*sign,sales:amount*sign,cost:cost*sign,count:sign,units:units*sign});
-     tx.update(shiftRef,{[method]:F.increment(sign*amount),count:F.increment(sign)});
+     daily({cash:cash*sign,credit:credit*sign,sales:amount*sign,cost:cost*sign,count:sign,units:units*sign});
+     tx.update(shiftRef,{cash:F.increment(sign*cash),credit:F.increment(sign*credit),count:F.increment(sign)});
      Object.assign(note,{amount,method,customer,shift:shift.id,lines:items,...(reverse?{sale:previous.id}:{})});break;
    }
    case "staff": {
@@ -300,6 +342,20 @@ module.exports=function shopModule({db,contentId}) {
      return {list:rows(await db.collection("retail_demand").where("month","==",today.slice(0,7)).limit(501).get())};
    }
    const owner=id(a.owner||uid),s=store(owner);
+   if(a.kind==="annual"){
+     const role=await authorize(ref=>ref.get(),uid,owner);
+     if(!role.own)err("للمالك فقط","permission-denied");
+     const end=Number(today.slice(0,4)),year=number(a.year,end-4,end);
+     const q=await s.collection("days").orderBy(FieldPath.documentId())
+       .startAt(year+"-01-01").endAt(year+"-12-31").limit(366).get();
+     const months=Array.from({length:12},(_,i)=>({month:i+1,sales:0,expense:0,cost:0,count:0}));
+     for(const doc of q.docs){
+       const m=months[Number(doc.id.slice(5,7))-1];
+       if(!m)continue;
+       for(const k of ["sales","expense","cost","count"])m[k]+=doc.get(k)||0;
+     }
+     return {year,months};
+   }
    if(["board","promises","people","needs","log"].includes(a.kind)){
      const role=await authorize(ref=>ref.get(),uid,owner);
      if(a.kind==="board")return board(s,uid,role,a,today);
@@ -338,7 +394,7 @@ module.exports=function shopModule({db,contentId}) {
      }
      const now=Date.now();
      const note=await mutate(tx,s,uid,role,a,op,now,day(now));
-     tx.create(op,{...note,at:now,day:day(now),kind:a.kind,actor:uid,staff:role.name,digest});
+     tx.create(op,{...note,at:now,day:day(now),kind:a.kind==="split"?"sale":a.kind,actor:uid,staff:role.name,digest});
      return {id:op.id,replayed:false};
    });
    // An online sale only refreshes affected items, the till and today's totals.

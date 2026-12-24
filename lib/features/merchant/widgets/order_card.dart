@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -32,6 +33,35 @@ class _OrderCardState extends State<OrderCard> {
         oldWidget.order['items_count'] != widget.order['items_count']) {
       _resolveItemCount();
     }
+  }
+
+  void _signature(String source) {
+    showModalBottomSheet<void>(
+      context: context, useSafeArea: true, showDragHandle: true,
+      builder: (c) {
+        const missing = Center(child: Text('تعذّر عرض التوقيع',
+            style: TextStyle(color: Colors.black87)));
+        Widget picture = missing;
+        try {
+          final url = Uri.tryParse(source);
+          if (source.startsWith('data:image/') && source.length < 2800000) {
+            picture = Image.memory(base64Decode(source.split(',').last.trim()),
+                cacheWidth: 900, fit: BoxFit.contain, errorBuilder: (_, __, ___) => missing);
+          } else if (url != null && url.scheme == 'https' && url.host.isNotEmpty) {
+            picture = Image.network(source, cacheWidth: 900, fit: BoxFit.contain,
+                errorBuilder: (_, __, ___) => missing);
+          }
+        } catch (_) { picture = missing; }
+        return SafeArea(child: SingleChildScrollView(padding: const EdgeInsets.all(20),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            const Text('التوقيع الإلكتروني', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 20)),
+            Text(_formatDate(widget.order['delivered_at'] ?? widget.order['created_at'])),
+            Container(height: 190, margin: const EdgeInsets.symmetric(vertical: 16),
+              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18)),
+              clipBehavior: Clip.antiAlias, child: InteractiveViewer(child: picture)),
+            FilledButton(onPressed: () => Navigator.pop(c), child: const Text('إغلاق')),
+          ])));
+      });
   }
 
   void _resolveItemCount() {
@@ -274,6 +304,11 @@ class _OrderCardState extends State<OrderCard> {
 
               // ── شريط التقدم ──
               _StatusStepper(status: status),
+              if ((order['signature_url']?.toString().trim() ?? '').isNotEmpty)
+                Center(child: TextButton.icon(
+                  onPressed: () => _signature(order['signature_url'].toString().trim()),
+                  icon: const Icon(Icons.draw_outlined),
+                  label: const Text('عرض التوقيع الإلكتروني'))),
 
               // ── زر طلب الإرجاع (للطلبات المسلّمة فقط) ──
               if (isDelivered) ...[

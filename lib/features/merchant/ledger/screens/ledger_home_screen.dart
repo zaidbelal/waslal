@@ -376,6 +376,10 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen>
                 }
 
                 if (_selectedFilter == 'with_debt') return c.currentBalance > 0;
+                if (_selectedFilter == 'near_limit') {
+                  return c.creditLimit > 0 && !c.isOverLimit &&
+                      c.currentBalance >= c.creditLimit * .90;
+                }
                 if (_selectedFilter == 'over_limit') return c.isOverLimit;
                 if (_selectedFilter == 'collect') return collectible(c);
                 if (_selectedFilter == 'today')
@@ -647,6 +651,11 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen>
                           ),
                           const SizedBox(width: 8),
                           _buildFilterChip(
+                            'بلغوا ٩٠٪ من السقف (${allCustomers.where((c) => c.creditLimit > 0 && !c.isOverLimit && c.currentBalance >= c.creditLimit * .90).length})',
+                            'near_limit', highlightColor: Colors.orange,
+                          ),
+                          const SizedBox(width: 8),
+                          _buildFilterChip(
                               'متأخر (${allCustomers.where((c) => c.overdue).length})',
                               'due'),
                           const SizedBox(width: 8),
@@ -843,6 +852,10 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen>
                 if (customer.creditLimit > 0) ...[
                   const SizedBox(height: 10),
                   CreditLimitIndicator(customer: customer),
+                  if (customer.currentBalance >= customer.creditLimit * .90 && !customer.isOverLimit)
+                    Text('المتبقي حتى السقف ${ledgerMoney(customer.creditLimit - customer.currentBalance)} ر.ي',
+                        style: TextStyle(color: context.textSecondary,
+                            fontFamily: 'Cairo', fontSize: 12, fontWeight: FontWeight.w700)),
                 ],
               ],
             ),

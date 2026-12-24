@@ -71,6 +71,13 @@ List<RowData> filteredStock(Shop s, String search, String filter) {
   return s.catalog.where((v) {
     if (filter == 'منخفض' && s.available(v) > val(v['low'])) return false;
     if (filter == 'بلا سعر' && val(v['price']) > 0) return false;
+    if (filter == 'بطيء' && (s.available(v)==0 || DateTime.parse(s.today)
+        .difference(sanaa(val(v['lastSale'] ?? v['created']))).inDays < 30)) return false;
+    if (filter == 'بخسارة' && (val(v['qty'])==0 || val(v['price'])*val(v['qty'])>=val(v['value']))) return false;
+    if (filter == 'الصلاحية') {
+      final exp = DateTime.tryParse(v['expiry'] ?? '');
+      if (s.available(v)==0 || exp==null || exp.difference(DateTime.parse(dayNow())).inDays>30) return false;
+    }
     return key.isEmpty ||
         ArabicNormalizer.normalize(v['name']).contains(key) ||
         v['barcode'] == digits(search);
@@ -89,7 +96,7 @@ void refill(BuildContext c, Iterable<RowData> items) {
           'unit_qty': i['per'],
           'price': val(i['purchasePack']) / 100,
           'variant_id': i['variant'],
-          'quantity': 1
+          'quantity': i['suggestion'] ?? 1
         }
   ];
   if (order.isEmpty) {
@@ -104,6 +111,7 @@ List<Widget> stockTools(BuildContext c, Shop s, Widget search, String filter,
         ValueChanged<String> change) =>
     [
       if (s.own) ...[
+        _ExpirySummary(s, change),
         action(
             'إضافة صنف من مورد آخر', Icons.add_rounded, () => editStock(c, s)),
         action(
@@ -118,7 +126,7 @@ List<Widget> stockTools(BuildContext c, Shop s, Widget search, String filter,
       ],
       search,
       Wrap(spacing: 7, children: [
-        for (final k in ['الكل', 'منخفض', 'بلا سعر'])
+        for (final k in ['الكل', 'منخفض', 'بلا سعر', if(s.own) ...['الصلاحية','بطيء','بخسارة']])
           ChoiceChip(
               label: Text(k),
               selected: filter == k,
@@ -142,7 +150,9 @@ Widget stockTile(BuildContext c, Shop s, RowData v) {
       q == 0 ? Icons.remove_shopping_cart_outlined : Icons.inventory_2_outlined,
       color: low ? gold : null,
       tap: !s.own ? null : () => editStock(c, s, item: v),
-      trailing: !s.own && s.roles['order'] == true
+      trailing: s.own ? IconButton(tooltip:'جرد الصنف', icon: const Icon(Icons.fact_check_outlined),
+          onPressed: () => _countStock(c,s,v))
+          : s.roles['order'] == true
           ? IconButton(
               tooltip: 'طلب تموين من المالك',
               icon: const Icon(Icons.add_shopping_cart),
@@ -178,6 +188,7 @@ class ReceiveButton extends ConsumerWidget {
 }
 
 List<Widget> needView(BuildContext c, Shop s) => [
+      if (s.own) _Replenish(s, key: ValueKey(s.scope)),
       action(
           'طلبه زبون',
           Icons.playlist_add_rounded,
@@ -297,6 +308,49 @@ class PriceBoard extends StatefulWidget {
 class _PriceBoardState extends State<PriceBoard> {
   Shop get s => widget.shop;
   final quotes = <String, ProductModel>{};
+  RowData observations = {};
+  int margin = 15;
+
+  Future<void> track(int generation) async {
+    final key = 'quote_log_${s.scope}';
+    try {
+      final saved = await _safe.read(key:key);
+      if (!mounted || !s.valid(generation) || !s.own) return;
+      final old = saved == null ? <String,dynamic>{} : obj(jsonDecode(saved));
+      final updated = <String,dynamic>{};
+      for (final item in s.catalog) {
+        final p = quotes[item['product']];
+        if (p==null) continue;
+        final vid = item['variant'];
+        final v = p.variants.where((v)=>v.id==vid).firstOrNull;
+        if (v==null && vid!='' && vid!='base_default') continue;
+        final u = (v?.units??p.units).where((u)=>u.label==item['pack'] && u.qty==item['per']).firstOrNull;
+        if(u==null || u.qty<=0) continue;
+        final id = item['id'].toString();
+        final prev = rows(old[id]).where((v)=>v['date']!=dayNow()).toList();
+        updated[id] = [{'date':dayNow(),'price':(u.price*100).round()}, ...prev.take(13)];
+      }
+      observations = updated;
+      await _safe.write(key:key,value:jsonEncode(updated));
+    } catch (_) { /* A live quote is still usable when history is unavailable. */ }
+  }
+
+  void trend(BuildContext c,RowData item) {
+    final list = rows(observations[item['id']]);
+    final peak = list.fold<int>(1,(n,v)=>math.max(n,val(v['price'])));
+    showModalBottomSheet<void>(context:c,showDragHandle:true,builder:(ctx)=>SafeArea(
+      child: ListView(shrinkWrap:true,padding:const EdgeInsets.all(17),children:[
+        heading('تاريخ السعر • ${item['name']}'),
+        const Text('آخر ١٤ يومًا رصدت فيها سعر هذه العبوة عند فتح الأسعار على هذا الجهاز.'),
+        if(list.isEmpty)const Text('لا يوجد رصد محفوظ بعد.'),
+        for(final q in list)...[
+          line(ctx,q['date'],'${money(q['price'])} ر.ي'),
+          LinearProgressIndicator(value:(val(q['price'])/peak).clamp(0.0,1.0).toDouble(),
+            color:mint,backgroundColor:mint.withValues(alpha:.1)),
+        ],
+      ])));
+  }
+
   String? error;
   bool loading = false;
   String filter = 'الكل';
@@ -308,6 +362,7 @@ class _PriceBoardState extends State<PriceBoard> {
 
   Future<void> load() async {
     if (loading || !s.own) return;
+    final generation = s.generation;
     setState(() {
       error = null;
       loading = true;
@@ -315,13 +370,14 @@ class _PriceBoardState extends State<PriceBoard> {
     try {
       final raw = await readLiveCatalog(
           s.catalog.map((i) => i['product']).whereType<String>());
-      if (!mounted) return;
+      if (!mounted || !s.valid(generation)) return;
       quotes.clear();
       for (final row in raw) {
         if (row['is_deleted'] == true || row['is_active'] == false) continue;
         final p = ProductModel.fromMap(row);
         quotes[p.id] = p;
       }
+      await track(generation);
     } catch (_) {
       error = 'تعذّر جلب أسعار اليوم. أعد المحاولة.';
     } finally {
@@ -353,7 +409,9 @@ class _PriceBoardState extends State<PriceBoard> {
         if ((filter == 'انخفض' && diff >= 0) ||
             (filter == 'ارتفع' && diff <= 0) ||
             (filter == 'بلغ الهدف' && !target)) continue;
+        if(u.qty<=0)continue;
         final cost = (price / u.qty).round(), retail = val(i['price']);
+        final suggested = (price / u.qty * 100 / (100-margin)).ceil();
         cards.add(tile(
             c,
             i['name'],
@@ -361,6 +419,8 @@ class _PriceBoardState extends State<PriceBoard> {
                 (retail > 0
                     ? '  •  هامش ${((retail - cost) * 100 / retail).toStringAsFixed(1)}%'
                     : '') +
+                '\nسعر بيع مقترح ${money(suggested)} ر.ي • هامش $margin٪' +
+                (diff < 0 ? '\nالتوفير ${money(-diff)} ر.ي للعبوة' : '') +
                 (target ? '\nبلغ سعر الشراء الذي حددته' : '') +
                 ((v?.stock ?? p.baseStock) <= 0 ? '\nغير متوفر الآن' : ''),
             target
@@ -371,6 +431,8 @@ class _PriceBoardState extends State<PriceBoard> {
                         ? Icons.trending_down
                         : Icons.trending_up,
             color: diff > 0 ? gold : null,
+            trailing: IconButton(tooltip:'تاريخ السعر',icon:const Icon(Icons.show_chart_rounded),
+                onPressed:()=>trend(c,i)),
             tap: () => showModalBottomSheet(
                 context: c,
                 isScrollControlled: true,
@@ -394,6 +456,9 @@ class _PriceBoardState extends State<PriceBoard> {
                           c,
                           const Text(
                               'أسعار وصال الحالية مقابل آخر عبوة استلمتها. حدّد سعر التنبيه من المخزون، وراجع الهدف عند تحديث هذه الصفحة.')),
+                      Text('هامش البيع المقترح • $margin٪'),
+                      Slider(min:5,max:50,divisions:9,value:margin.toDouble(),label:'$margin٪',
+                        onChanged:(v)=>setState(()=>margin=v.round())),
                       Wrap(spacing: 5, children: [
                         for (final k in ['الكل', 'انخفض', 'ارتفع', 'بلغ الهدف'])
                           ChoiceChip(

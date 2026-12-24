@@ -24,6 +24,8 @@ String kindTitle(dynamic kind) =>
       'area': 'مشاركة إحصائيات',
       'promise': 'وعد بالسداد',
       'sale': 'فاتورة بيع',
+      'split': 'دفع مقسّم',
+      'partial': 'مرتجع كاشير',
       'void': 'عكس فاتورة',
       'need': 'طلب زبون',
       'resolve': 'إكمال طلب',
@@ -228,12 +230,13 @@ Future<void> spend(BuildContext c, Shop s) async {
     return;
   }
   final shift = s.shift['id'];
-  final v = await ask(c, 'مصروف من الصندوق', ['البيان', 'المبلغ بالريال'],
+  final v = await ask(c, 'مصروف من الصندوق', ['البيان', 'المبلغ بالريال', 'التصنيف'],
+      initial: ['', '', 'تشغيل'],
       numeric: {1},
-      validate: (v) => (amount(v[1]) ?? 0) > 0 ? null : 'أدخل مبلغًا موجبًا');
-  if (v != null && c.mounted)
+      validate: (v) => v[2].length > 35 ? 'اختصر التصنيف' : (amount(v[1]) ?? 0) > 0 ? null : 'أدخل مبلغًا موجبًا');
+  if (v != null && c.mounted && v[2].length <= 35)
     await commit(c, s, 'expense',
-        {'title': v.first, 'amount': amount(v.last), 'shift': shift});
+        {'title': v.first, 'amount': amount(v[1]), 'category': v[2], 'shift': shift});
 }
 
 List<Widget> notices(BuildContext c, Shop s) => [
@@ -265,153 +268,97 @@ List<Widget> notices(BuildContext c, Shop s) => [
     ];
 
 class ShopHome extends ConsumerWidget {
-  const ShopHome({super.key});
+  final VoidCallback onHistory;
+  const ShopHome({required this.onHistory, super.key});
+
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final s = ref.watch(shopProvider);
-    final d = s.day(s.today), active = s.data.isNotEmpty;
-    final tabs = s.own
-        ? [
-            'sale',
-            'ledger',
-            'stock',
-            'needs',
-            'reports',
-            'expense',
-            'prices',
-            'team',
-            'history'
-          ]
-        : ['sale', 'stock', 'needs', 'team', 'expense', 'sync'];
-    Widget stat(String text, String val) => Expanded(
-            child:
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(text,
-              style: const TextStyle(color: Color(0xffbce7d9), fontSize: 12)),
-          const SizedBox(height: 5),
-          Text(val,
-              style: const TextStyle(
-                  fontWeight: FontWeight.w900,
-                  fontSize: 20,
-                  color: Colors.white,
-                  height: 1.25))
-        ]));
-    return Padding(
-        padding: const EdgeInsets.fromLTRB(17, 14, 17, 0),
-        child:
-            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Container(
-              padding: const EdgeInsets.fromLTRB(18, 10, 18, 18),
-              decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(25),
-                  gradient: const LinearGradient(
-                      begin: Alignment.topRight,
-                      end: Alignment.bottomLeft,
-                      colors: [Color(0xff083934), Color(0xff087b5d)])),
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(children: [
-                      Expanded(
-                          child: Text(
-                              s.own
-                                  ? 'متجري اليوم'
-                                  : 'وردية • ${s.roles['name'] ?? 'العامل'}',
-                              style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.bold))),
-                      IconButton(
-                          onPressed: s.busy ? null : s.refresh,
-                          tooltip: 'تحديث',
-                          icon: const Icon(Icons.refresh_rounded,
-                              color: Colors.white70))
-                    ]),
-                    Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          stat(
-                              s.own ? 'المبيعات • ر.ي' : 'نقدي • ر.ي',
-                              active
-                                  ? money(s.own ? d['sales'] : s.shift['cash'])
-                                  : '—'),
-                          const SizedBox(width: 12),
-                          stat(
-                              s.own ? 'بعد المصاريف • ر.ي' : 'آجل • ر.ي',
-                              active
-                                  ? money(s.own
-                                      ? val(d['sales']) -
-                                          val(d['cost']) -
-                                          val(d['expense'])
-                                      : s.shift['credit'])
-                                  : '—')
-                        ]),
-                    const Divider(height: 26, color: Colors.white24),
-                    Text(
-                        !active
-                            ? 'في انتظار بيانات المتجر'
-                            : s.offline
-                                ? 'دون اتصال • بيانات محفوظة'
-                                : s.own
-                                    ? '${s.low.length} أصناف منخفضة   •   ${s.due.length}${s.data['morePeople'] == true ? '+' : ''} للتحصيل   •   ${s.today}'
-                                    : (s.opened
-                                        ? 'الوردية مفتوحة'
-                                        : 'افتح وردية للبدء'),
-                        style:
-                            const TextStyle(color: Colors.white, fontSize: 12)),
-                  ])),
-          const SizedBox(height: 10),
-          ...notices(c, s),
-          pane(c, LayoutBuilder(builder: (ctx, size) {
-            final n = size.maxWidth >= 570
-                ? 6
-                : size.maxWidth < 245 ||
-                        MediaQuery.textScalerOf(ctx).scale(13) > 20
-                    ? 2
-                    : 3;
-            return Wrap(runSpacing: 8, children: [
-              for (final k in tabs)
-                SizedBox(
-                    width: size.maxWidth / n,
-                    child: Material(
-                        color: Colors.transparent,
-                        child: InkWell(
-                            borderRadius: BorderRadius.circular(15),
-                            onTap: () =>
-                                k == 'expense' ? spend(c, s) : go(c, k),
-                            child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                    vertical: 7, horizontal: 2),
-                                child: Column(children: [
-                                  Container(
-                                      padding: const EdgeInsets.all(11),
-                                      decoration: BoxDecoration(
-                                          color: k == 'sale'
-                                              ? pine
-                                              : mint.withValues(alpha: .11),
-                                          borderRadius:
-                                              BorderRadius.circular(16)),
-                                      child: Icon(pages[k]!.$2,
-                                          color: k == 'sale'
-                                              ? Colors.white
-                                              : c.isDark
-                                                  ? mint
-                                                  : pine,
-                                          size: 24)),
-                                  const SizedBox(height: 6),
-                                  Text(pages[k]!.$1,
-                                      style: const TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w700),
-                                      textAlign: TextAlign.center)
-                                ])))))
-            ]);
-          }), padding: const EdgeInsets.all(9)),
-          if (s.own)
-            tile(c, 'zaza  •  مساعد متجرك', hints(s).first.text,
-                Icons.auto_awesome_rounded,
-                tap: () => go(c, 'zaza'), color: gold),
-        ]));
+    final good = s.ready && s.data.isNotEmpty && s.warning.isEmpty &&
+        !s.offline && s.queue.isEmpty && !s.busy;
+    final accent = c.isDark ? mint : pine;
+    Widget group(String label, String help, IconData symbol, List<String> keys) {
+      return Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        decoration: BoxDecoration(color: c.bgCard, borderRadius: BorderRadius.circular(19)),
+        child: Theme(
+          data: Theme.of(c).copyWith(dividerColor: Colors.transparent),
+          child: ExpansionTile(
+            key: PageStorageKey('${s.scope}:$label'),
+            shape: const Border(), collapsedShape: const Border(),
+            tilePadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+            leading: CircleAvatar(backgroundColor: mint.withValues(alpha: .12),
+                foregroundColor: accent, child: Icon(symbol, size: 22)),
+            title: Text(label, style: TextStyle(color: c.textPrimary,
+                fontSize: 16, fontWeight: FontWeight.w800)),
+            subtitle: Text(help, style: TextStyle(color: c.textSecondary, fontSize: 12)),
+            children: [
+              for (final k in keys)
+                ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+                  leading: Icon(pages[k]!.$2, size: 21),
+                  title: Text(pages[k]!.$1),
+                  trailing: const Icon(Icons.chevron_left, size: 18),
+                  onTap: () => k == 'expense' ? spend(c, s) : go(c, k)),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return SafeArea(child: RefreshIndicator(onRefresh: s.refresh, child: ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(18, 18, 18, 36),
+      children: [
+        Row(children: [
+          Expanded(child: Text(s.own ? 'متجري' : 'ورديتي',
+              style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900))),
+          const PrivacyButton(),
+          IconButton(onPressed: s.busy ? null : s.refresh,
+              tooltip: 'تحديث', icon: const Icon(Icons.refresh_rounded)),
+        ]),
+        InkWell(onTap: () => go(c, 'sync'), child: Padding(
+          padding: const EdgeInsets.only(top: 3, bottom: 18),
+          child: Row(children: [
+            Icon(good ? Icons.cloud_done_outlined : Icons.sync_rounded,
+                size: 18, color: good ? accent : gold),
+            const SizedBox(width: 7),
+            Expanded(child: Text(s.busy ? 'جارٍ التحديث' : s.offline
+                ? 'وضع غير متصل' : good ? 'تمت المزامنة' : 'مراجعة المزامنة',
+                style: TextStyle(color: c.textSecondary, fontSize: 12))),
+            if (s.opened) Text('وردية مفتوحة', style: TextStyle(color: accent)),
+          ]),
+        )),
+        ...notices(c, s),
+        FilledButton.icon(
+          style: FilledButton.styleFrom(backgroundColor: c.isDark ? mint : pine,
+              foregroundColor: c.isDark ? const Color(0xff032a21) : Colors.white,
+              minimumSize: const Size(0, 58),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18))),
+          onPressed: () => go(c, 'sale'), icon: const Icon(Icons.point_of_sale_rounded),
+          label: const Text('بدء عملية بيع',
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800))),
+        const SizedBox(height: 14),
+        if (s.own) tile(c, 'السجل', 'فواتير طلبات وصال والمرتجعات',
+            Icons.receipt_long_outlined, tap: onHistory),
+        heading('أدوات المتجر'),
+        group('البضاعة', s.own ? 'المخزون والنواقص وأسعار الجملة' : 'المخزون والنواقص',
+            Icons.inventory_2_outlined, ['stock', 'needs', if (s.own) 'prices']),
+        if (s.own)
+          group('المالية', 'دفتر الديون والمصروفات والأرباح',
+              Icons.account_balance_wallet_outlined, ['ledger', 'expense', 'reports']),
+        group(s.own ? 'إدارة المتجر' : 'إدارة الوردية',
+            s.own ? 'العمال والورديات وسجل العمليات' : 'الوردية والمصاريف والمزامنة',
+            Icons.groups_2_outlined,
+            ['team', if (s.own) 'history' else 'expense', 'sync']),
+        if (s.own && s.data.isNotEmpty)
+          _Today(s),
+        if (s.own && (s.low.isNotEmpty || s.needs.isNotEmpty))
+          OutlinedButton.icon(onPressed: () => go(c, 'needs'),
+              icon: const Icon(Icons.checklist_rounded),
+              label: const Text('مراجعة النواقص')),
+      ],
+    )));
   }
 }
 
@@ -440,7 +387,7 @@ class _Page extends ConsumerState<StorePage> {
   Widget build(BuildContext c) {
     final s = ref.watch(shopProvider), k = widget.page;
     if (k == 'sale') return Register(s, key: ValueKey(s.scope));
-    if (k == 'prices') return PriceBoard(s);
+    if (k == 'prices' && s.own) return PriceBoard(s,key:ValueKey(s.scope));
     final blocked =
         !s.own && {'reports', 'prices', 'history', 'zaza'}.contains(k);
     final parts = <Widget>[
@@ -463,7 +410,7 @@ class _Page extends ConsumerState<StorePage> {
       else if (k == 'reports')
         ...report(c, s)
       else if (k == 'zaza')
-        ...assistantView(c, s)
+        action('اسأل زازا', Icons.graphic_eq, () => openZaza(c, s))
       else if (k == 'history')
         ...activity(c, s)
     ];

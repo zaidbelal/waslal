@@ -28,6 +28,7 @@ List<Widget> report(BuildContext c, Shop s) {
   final peak = values.fold<int>(1, (a, b) => a > b ? a : b);
   final expenses = val(d['expense']);
   return [
+    _ProfitPanel(s,key:ValueKey(s.scope)),
     pane(
         c,
         Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -75,11 +76,11 @@ List<Widget> report(BuildContext c, Shop s) {
                       ])))
           ]),
           const SizedBox(height: 10),
-          for (final n in [1, 7, 30]) ...[
+          for (final n in [7, 30]) ...[
             const Divider(),
             line(
                 c,
-                n == 1 ? 'اليوم مقابل أمس' : 'آخر $n يومًا',
+                'تغيّر مبيعات آخر $n يومًا',
                 deltaLabel(
                     sumDays(s, 'sales', n), sumDays(s, 'sales', n, skip: n))),
             line(c, 'المبيعات', money(sumDays(s, 'sales', n))),
@@ -217,168 +218,4 @@ List<Hint> hints(Shop s) {
       'reports',
       Icons.bar_chart_rounded));
   return alerts;
-}
-
-List<Widget> assistantView(BuildContext c, Shop s) => [
-      Container(
-          padding: const EdgeInsets.all(22),
-          decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(26),
-              gradient: const LinearGradient(
-                  colors: [Color(0xff092f34), Color(0xff08584a)])),
-          child:
-              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Row(children: [
-              Icon(Icons.auto_awesome, color: gold, size: 33),
-              SizedBox(width: 10),
-              Text('zaza',
-                  style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 29,
-                      fontWeight: FontWeight.w900))
-            ]),
-            const SizedBox(height: 12),
-            const Text('على ماذا نركّز اليوم؟',
-                style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 19,
-                    fontWeight: FontWeight.bold)),
-            const SizedBox(height: 5),
-            Text('من بيانات متجرك • ${stamp(s.data['fetched'])}',
-                style: const TextStyle(color: Color(0xffcbebdf))),
-            const SizedBox(height: 14),
-            Wrap(spacing: 6, children: [
-              for (final item in [
-                ('كم ربحت؟', 'reports'),
-                ('ماذا أطلب؟', 'stock'),
-                ('من عليه دين؟', 'ledger')
-              ])
-                ActionChip(
-                    label: Text(item.$1), onPressed: () => go(c, item.$2))
-            ])
-          ])),
-      const SizedBox(height: 12),
-      ZazaQuestions(s, key: ValueKey(s.scope)),
-      heading('اقتراحات اليوم'),
-      for (final h in hints(s))
-        tile(c, h.title, h.text, h.icon, tap: () => go(c, h.page)),
-      const Text(
-          'يحلّل zaza البيانات المحمّلة على هذا الجهاز دون إرسالها إلى نموذج خارجي. التقديرات تعتمد على اكتمال التسجيل. لا يرسل طلبًا أو رسالة تلقائيًا.')
-    ];
-
-class ZazaQuestions extends StatefulWidget {
-  final Shop shop;
-  const ZazaQuestions(this.shop, {super.key});
-  @override
-  State<ZazaQuestions> createState() => _QuestionsState();
-}
-
-class _QuestionsState extends State<ZazaQuestions> {
-  final input = TextEditingController();
-  String question = '';
-  @override
-  void dispose() {
-    input.dispose();
-    super.dispose();
-  }
-
-  void answer() {
-    FocusScope.of(context).unfocus();
-    setState(() => question = input.text.trim());
-  }
-
-  Hint reply(Shop s) {
-    final q = ArabicNormalizer.normalize(question);
-    bool mentions(String pattern) => RegExp(pattern).hasMatch(q);
-    final n = mentions('اسبوع|أسبوع')
-        ? 7
-        : mentions('شهر')
-            ? 30
-            : 1;
-    final when = n == 1 ? 'اليوم' : 'آخر $n يومًا';
-    if (mentions('ربح|ربحت|ارباح|كسب|دخل|صافي|مبيع|بعت|مصروف|مصاري')) {
-      final sales = sumDays(s, 'sales', n), netValue = sumDays(s, 'net', n);
-      return Hint(
-          when,
-          'المبيعات ${money(sales)} ر.ي. بعد طرح تكلفة البضاعة والمصاريف المسجلة، ${netValue < 0 ? "الخسارة" : "الربح"} ${money(netValue.abs())} ر.ي.',
-          'reports',
-          Icons.bar_chart_rounded);
-    }
-    if (mentions('دين|ديون|عليه|تحصيل|سداد|استحق')) {
-      final list = s.due;
-      final total = list.fold<int>(0, (sum, v) => sum + val(v['balance']));
-      return Hint(
-          'التحصيل',
-          list.isEmpty
-              ? 'لا توجد مواعيد مستحقة في القائمة المحمّلة.'
-              : 'في القائمة المحمّلة ${list.length} حسابات مستحقة بمجموع ${money(total)} ر.ي، منها ${list.take(3).map((v) => v['name']).join('، ')}.',
-          'ledger',
-          Icons.calendar_month_outlined);
-    }
-    if (mentions('نفاد|ناقص|نواقص|اطلب|تموين|ينقص|خلص')) {
-      final low = s.low;
-      return Hint(
-          'مقترح التموين',
-          low.isEmpty
-              ? 'كل الأصناف المسجلة فوق حدود إعادة الطلب.'
-              : 'ابدأ بمراجعة ${low.take(4).map((v) => v['name']).join('، ')}. الرصيد عند الحد الذي حددته أو أقل.',
-          'stock',
-          Icons.inventory_2_outlined);
-    }
-    if (mentions('سعر|سعره|اسعار|توفير|خصم'))
-      return Hint(
-          'أسعار الجملة',
-          s.savings.isEmpty
-              ? 'حدّد سعرًا مستهدفًا لعبواتك وقارنها بآخر فاتورة.'
-              : 'بلغت ${s.savings.length} عبوات سعر الشراء المطلوب.',
-          'prices',
-          Icons.price_check_outlined);
-    final matches = s.catalog.where((i) {
-      final name = ArabicNormalizer.normalize(i['name']);
-      return name.isNotEmpty && (name.contains(q) || q.contains(name));
-    }).take(4);
-    if (matches.isNotEmpty)
-      return Hint(
-          'من مخزونك',
-          matches
-              .map((i) =>
-                  "${i['name']} • ${s.available(i)} ${i['unit']}، سعر البيع ${money(i['price'])} ر.ي")
-              .join('\n'),
-          'stock',
-          Icons.inventory_2_outlined);
-    return const Hint(
-        'جرّب سؤالًا محددًا',
-        'أستطيع الإجابة عن المبيعات والأرباح والديون والنواقص وأسعار الجملة. اكتب اسم صنف لمعرفة رصيده.',
-        'stock',
-        Icons.auto_awesome_outlined);
-  }
-
-  @override
-  Widget build(BuildContext c) {
-    final result = question.isEmpty ? null : reply(widget.shop);
-    return Column(children: [
-      TextField(
-          controller: input,
-          maxLength: 100,
-          textInputAction: TextInputAction.send,
-          onSubmitted: (_) => answer(),
-          decoration: InputDecoration(
-              counterText: '',
-              filled: true,
-              fillColor: c.bgCard,
-              hintText: 'اسأل zaza أو اكتب اسم صنف',
-              border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(18),
-                  borderSide: BorderSide.none),
-              suffixIcon: IconButton(
-                  tooltip: 'اسأل',
-                  onPressed: answer,
-                  icon: const Icon(Icons.arrow_back_rounded, color: mint)))),
-      if (result != null) ...[
-        const SizedBox(height: 12),
-        tile(c, result.title, result.text, result.icon,
-            tap: () => go(c, result.page))
-      ]
-    ]);
-  }
 }

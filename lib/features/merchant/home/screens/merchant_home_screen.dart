@@ -1,4 +1,4 @@
-import 'package:wissal/features/merchant/store/shop.dart' show shopProvider;
+import 'package:wissal/features/merchant/store/shop.dart' show shopProvider, ShopHome, ZazaButton;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -20,6 +20,10 @@ class MerchantHomeScreen extends ConsumerStatefulWidget {
 }
 
 class _MerchantHomeScreenState extends ConsumerState<MerchantHomeScreen> {
+  void _history() {
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => const HistoryTab()));
+  }
+
   @override
   Widget build(BuildContext context) {
     ref.watch(shopProvider.select((shop) => shop.uid));
@@ -42,16 +46,12 @@ class _MerchantHomeScreenState extends ConsumerState<MerchantHomeScreen> {
               index: activeTab,
               children: [
                 const HomeTab(),
-                const HistoryTab(),
-                OrdersTab(
-                  onNavigateToHistory: () {
-                    ref.read(_activeTabProvider.notifier).state = 1;
-                  },
-                ),
+                ShopHome(onHistory: _history),
+                OrdersTab(onNavigateToHistory: _history),
                 const ProfileTab(),
               ],
             ),
-            const Positioned(
+            if (activeTab == 0) const Positioned(
               bottom: 0,
               left: 0,
               right: 0,
@@ -72,31 +72,39 @@ class _MerchantHomeScreenState extends ConsumerState<MerchantHomeScreen> {
           ),
           child: SafeArea(
             child: SizedBox(
-              height: 64,
+              height: 68,
               child: Row(
                 children: [
                   _NavItem(
-                    icon: Icons.home_rounded,
-                    iconOutlined: Icons.home_outlined,
-                    label: 'الرئيسية',
+                    icon: Icons.shopping_bag_rounded,
+                    iconOutlined: Icons.shopping_bag_outlined,
+                    label: 'تسوّق',
                     index: 0,
                     activeTab: activeTab,
                     onTap: () =>
                         ref.read(_activeTabProvider.notifier).state = 0,
                   ),
                   _NavItem(
-                    icon: Icons.history_rounded,
-                    iconOutlined: Icons.history_rounded,
-                    label: 'السجل',
+                    icon: Icons.storefront_rounded,
+                    iconOutlined: Icons.storefront_outlined,
+                    label: 'متجري',
                     index: 1,
                     activeTab: activeTab,
                     onTap: () =>
                         ref.read(_activeTabProvider.notifier).state = 1,
                   ),
+                  ZazaButton(onSection: (tab) {
+                    if (!mounted) return;
+                    if (tab == 4) {
+                      _history();
+                    } else {
+                      ref.read(_activeTabProvider.notifier).state = tab;
+                    }
+                  }),
                   _NavItem(
                     icon: Icons.receipt_long_rounded,
                     iconOutlined: Icons.receipt_long_outlined,
-                    label: 'الطلبات',
+                    label: 'طلباتي',
                     index: 2,
                     activeTab: activeTab,
                     onTap: () =>
@@ -158,7 +166,7 @@ class _NavItem extends StatelessWidget {
             AnimatedContainer(
               duration: const Duration(milliseconds: 250),
               curve: Curves.easeOutCubic,
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
               decoration: BoxDecoration(
                 color: isActive
                     ? AppColors.primary.withValues(alpha: 0.12)
@@ -180,7 +188,7 @@ class _NavItem extends StatelessWidget {
                 fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
                 color: isActive ? AppColors.primary : const Color(0xFFAAAAAA),
               ),
-              child: Text(label),
+              child: FittedBox(fit: BoxFit.scaleDown, child: Text(label)),
             ),
           ],
         ),

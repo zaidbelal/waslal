@@ -194,6 +194,8 @@ class _HistoryTabState extends ConsumerState<HistoryTab> {
               });
 
             return Scaffold(
+              appBar: Navigator.canPop(context)
+                  ? AppBar(title: const Text('السجل')) : null,
               backgroundColor: context.bgPage,
               body: SafeArea(
                 child: Column(

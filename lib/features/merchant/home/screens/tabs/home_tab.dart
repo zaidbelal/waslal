@@ -21,7 +21,6 @@ import '../../../../../core/models/product_unit.dart';
 import '../../../products/services/products_service.dart';
 import '../../../products/screens/products_screen.dart';
 import '../../../products/widgets/product_details_sheet.dart';
-import 'package:wissal/features/merchant/store/shop.dart';
 
 final _searchQueryProvider = StateProvider.autoDispose<String>((ref) => '');
 
@@ -126,7 +125,7 @@ class _HomeTabState extends ConsumerState<HomeTab> {
                                       ),
                                     ),
                                     Text(
-                                      'تابع متجرك وجهّز طلبك',
+                                      'اختر القسم وجهّز طلبك',
                                       style: AppTextStyles.bodyMedium.copyWith(
                                         color: context.textSecondary,
                                       ),
@@ -398,7 +397,6 @@ class _HomeTabState extends ConsumerState<HomeTab> {
                         ),
                       )
                     else ...[
-                      const SliverToBoxAdapter(child: ShopHome()),
                       // عنوان الأصناف
                       SliverToBoxAdapter(
                         child: Padding(

@@ -8,6 +8,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  speech_to_text: 7.3.0
+  flutter_tts: 4.2.3
   local_auth: 2.3.0
   gal: ^2.3.0
   firebase_remote_config: ^5.1.5
