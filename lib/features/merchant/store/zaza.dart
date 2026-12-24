@@ -76,13 +76,13 @@ class _ZazaState extends ConsumerState<ZazaPanel> with WidgetsBindingObserver {
   List<CartItem> plan = [];
   int? spendingLimit;
   Map<String,CartItem>? basedOn;
-  bool reviewAll = false;
+  bool preparingList = false;
   List<_Instruction> pending = [];
-  List<_Instruction> suggestions = [];
+  final draftLines = <CartItem>[];
   Map<String, CartItem>? before, after;
   List<String> notes = [];
   List<ProductModel>? catalog;
-  String cloudQuestion = '';
+  String requestText = '';
   Shop get s => widget.shop;
   bool get active => mounted && s.valid(widget.generation) &&
       ModalRoute.of(context)?.isCurrent == true;
@@ -170,7 +170,8 @@ class _ZazaState extends ConsumerState<ZazaPanel> with WidgetsBindingObserver {
     focus.unfocus();
     setState(() { listening = true; heard = ''; route = ''; });
     try {
-      await speaker.stop();
+      try { await speaker.stop(); } catch (_) {}
+      if (!active || run != session) return;
       final ok = await mic.initialize(
         onError: (_) => receiver?.failVoice(),
         onStatus: (status) {
@@ -224,7 +225,21 @@ class _ZazaState extends ConsumerState<ZazaPanel> with WidgetsBindingObserver {
     } catch (_) { /* The visible answer is always available. */ }
   }
 
-  Future<void> submit(String raw, {CartItem? choice, bool approved = false, bool cloud = false}) async {
+  void editRequest(String text) {
+    if (!active || listening || thinking || text.isEmpty) return;
+    setState(() {
+      clearRequest();
+      heard = '';
+      route = '';
+      answer = 'عدّل الأصناف والكميات ثم اضغط إرسال.';
+    });
+    input.value = TextEditingValue(
+      text: text, selection: TextSelection.collapsed(offset: text.length),
+    );
+    focus.requestFocus();
+  }
+
+  Future<void> submit(String raw, {CartItem? choice, bool approved = false}) async {
     if (!active || listening || thinking || raw.trim().isEmpty) return;
     focus.unfocus();
     input.clear();
@@ -232,18 +247,19 @@ class _ZazaState extends ConsumerState<ZazaPanel> with WidgetsBindingObserver {
       heard = raw.trim();
       thinking = true;
       route = '';
-      cloudQuestion = '';
     });
     try {
-      await speaker.stop();
+      // A missing speech engine must not disable typed commands.
+      try { await speaker.stop(); } catch (_) {}
       if (!active) return;
-      if (cloud) {
-        await interpret(raw);
-      } else {
-        await respond(raw, choice: choice, approved: approved);
-      }
+      await respond(raw, choice: choice, approved: approved);
     } catch (_) {
-      if (active) await say('تعذّر إكمال الطلب. راجع السلة والاتصال قبل إعادة المحاولة.', link: 'cart');
+      if (active) {
+        final original = requestText;
+        clearRequest();
+        requestText = original;
+        await say('تعذّر إكمال الطلب. راجع السلة والاتصال قبل إعادة المحاولة.', link: 'cart');
+      }
     } finally {
       if (mounted) {
         setState(() => thinking = false);
@@ -299,7 +315,7 @@ class _ZazaState extends ConsumerState<ZazaPanel> with WidgetsBindingObserver {
             IconButton(onPressed: () => Navigator.pop(c), icon: const Icon(Icons.close)),
           ])),
           Expanded(child: ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(20, 6, 20, 8), children: [
-            if (keyboard == 0 && (listening || heard.isEmpty))
+            if (keyboard == 0 && (listening || (heard.isEmpty && input.text.isEmpty)))
               Center(child: _VoiceRing(on: listening)),
             if (heard.isNotEmpty)
               Align(alignment: AlignmentDirectional.centerStart, child: Container(
@@ -313,8 +329,8 @@ class _ZazaState extends ConsumerState<ZazaPanel> with WidgetsBindingObserver {
                   fontWeight: FontWeight.w700, height: 1.7))),
             const SizedBox(height: 12),
             if (!locked) ...[
-              for (final i in choices)
-                tile(c, _description(i), '${ledgerMoney(i.unitPrice)} ر.ي • ${i.unitLabel}',
+              for (final (index, i) in choices.indexed)
+                tile(c, '${index + 1}. ${_description(i)}', '${ledgerMoney(i.unitPrice)} ر.ي • ${i.unitLabel}',
                     Icons.shopping_basket_outlined, tap: () => submit(_description(i), choice: i)),
               if (plan.isNotEmpty) ...[
                 for (final i in plan)
@@ -322,26 +338,27 @@ class _ZazaState extends ConsumerState<ZazaPanel> with WidgetsBindingObserver {
                       Icons.local_mall_outlined),
                 action('إضافة المقترح للسلة',Icons.add_shopping_cart,()=>submit('اعتماد المقترح',approved:true)),
               ],
-              if (suggestions.isNotEmpty)
-                action('مراجعة الأصناف', Icons.fact_check_outlined, () => submit('مراجعة', approved: true)),
+              if (requestText.isNotEmpty || plan.isNotEmpty || choices.isNotEmpty)
+                Wrap(alignment: WrapAlignment.center, spacing: 12, children: [
+                  if (requestText.isNotEmpty)
+                    TextButton.icon(onPressed: () => editRequest(requestText),
+                      icon: const Icon(Icons.edit_outlined), label: const Text('تعديل الطلب')),
+                  if (plan.isNotEmpty || choices.isNotEmpty)
+                    TextButton.icon(onPressed: () => submit('إلغاء'),
+                      icon: const Icon(Icons.close), label: const Text('إلغاء')),
+                ]),
               if (linkName != null && (widget.canSwitch || pages.containsKey(route) || route == 'cart'))
                 action(linkName, Icons.arrow_back_rounded, () => Navigator.pop(c, route)),
               if (after != null)
                 TextButton.icon(onPressed: () => submit('تراجع'), icon: const Icon(Icons.undo),
                     label: const Text('تراجع عن آخر تعديل للسلة')),
-              if (s.own && !s.offline && s.data['zazaCloud'] == true && cloudQuestion.isNotEmpty)
-                TextButton.icon(icon: const Icon(Icons.cloud_outlined), label: const Text('فهم إضافي عبر الإنترنت'),
-                  onPressed: () async {
-                    final q = cloudQuestion;
-                    if (await confirm(c, 'إرسال هذه العبارة إلى OpenAI؟',
-                        'سيُرسل وصال عبر خادمه النص أدناه فقط إلى OpenAI لفهم أصناف السلة وكمياتها، دون التسجيل الصوتي أو محتويات الدفتر.\n\n'
-                        '«$q»\n\n'
-                        'إذا تضمّن النص أسماء أو معلومات خاصة، ارجع واكتب طلبك من دونها. الموافقة لهذه المرة فقط.',
-                        action: 'أوافق على إرسال النص') && active && cloudQuestion == q) {
-                      await submit(q, cloud: true);
-                    }
-                  }),
-              if (heard.isEmpty)
+              if (heard.isEmpty && s.own && input.text.isEmpty)
+                TextButton.icon(
+                  icon: const Icon(Icons.playlist_add_rounded),
+                  label: const Text('جرّب كتابة قائمة مشتريات'),
+                  onPressed: () => editRequest('كرتونين حليب و٣ علب تونة'),
+                ),
+              if (heard.isEmpty && input.text.isEmpty)
                 Wrap(alignment: WrapAlignment.center, spacing: 6, children: [
                   for (final q in ['وين طلبي؟', 'كم ربحت اليوم؟', 'إيش ناقص؟', 'كم إجمالي السلة؟'])
                     ActionChip(label: Text(q), onPressed: () => submit(q)),

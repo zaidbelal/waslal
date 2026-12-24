@@ -6,69 +6,168 @@ String _normal(String x) => ArabicNormalizer.normalize(x)
 String _term(String x) => x.startsWith('ال') && x.length > 3 ? x.substring(2) : x;
 String _description(CartItem i) => [i.product.name, i.selectedVariant?.label ??
     i.product.sizeText ?? '', i.unitLabel].where((t) => t.trim().isNotEmpty).join(' • ');
-const _numbers = {'واحد':1, 'واحده':1, 'اثنين':2, 'اثنتين':2, 'اثنان':2,
-  'ثنتين':2, 'ثلاث':3, 'ثلاثه':3, 'اربع':4, 'اربعه':4, 'خمس':5, 'خمسه':5,
-  'ست':6, 'سته':6, 'سبع':7, 'سبعه':7, 'ثمان':8, 'ثمانيه':8, 'تسع':9, 'تسعه':9,
-  'عشر':10, 'عشره':10, 'عشرين':20, 'ثلاثين':30, 'خمسين':50};
+const _numbers = {
+  'واحد': 1, 'واحده': 1, 'وحده': 1, 'اثنين': 2, 'اثنتين': 2,
+  'اثنان': 2, 'ثنين': 2, 'ثنتين': 2, 'ثلاث': 3, 'ثلاثه': 3,
+  'اربع': 4, 'اربعه': 4, 'خمس': 5, 'خمسه': 5, 'ست': 6, 'سته': 6,
+  'سبع': 7, 'سبعه': 7, 'ثمان': 8, 'ثماني': 8, 'ثمانيه': 8,
+  'تسع': 9, 'تسعه': 9, 'عشر': 10, 'عشره': 10, 'حدعشر': 11,
+  'احدعشر': 11, 'اثنعشر': 12, 'اثناعشر': 12, 'اثني': 2, 'اثنا': 2,
+  'عشرين': 20, 'ثلاثين': 30, 'اربعين': 40, 'خمسين': 50, 'ستين': 60,
+  'سبعين': 70, 'ثمانين': 80, 'تسعين': 90,
+};
 const _verbs = {
-  'جهز':'add','جهزلي':'add','سوي':'add','اعمل':'add','اعمللي':'add','حطي':'add',
+  'جهز':'add','جهزلي':'add','سوي':'add','سويلي':'add','اعمل':'add','اعمللي':'add','حطي':'add',
   'ضيف':'add','اضف':'add','ضيفلي':'add','اضيف':'add','حط':'add','حطلي':'add',
   'زيد':'add','زود':'add','زد':'add','اشتي':'add','ابغي':'add','اريد':'add',
-  'خليها':'set','خليهم':'set','خلي':'set','عدل':'set','خلها':'set','خليه':'set',
+  'جيب':'add','جيبلي':'add','زيدلي':'add','زودني':'add','ابغا':'add',
+  'خليها':'set','خليهم':'set','خليهن':'set','خلي':'set','عدل':'set','خلها':'set','خليه':'set',
   'شيل':'remove','احذف':'remove','امسح':'remove','نقص':'less','قلل':'less',
-  'سعر':'price','بكم':'price','كم':'price','ارخص':'price','ابحث':'price'};
+  'سعر':'price','بكم':'price','كم':'price','ارخص':'price','ابحث':'price',
+  'شوف':'price','شوفلي':'price','دور':'price',
+};
+const _packWords = {
+  'كرتون':'كرتون','كرتونا':'كرتون','كرتونه':'كرتون','كرتونين':'كرتون','كرتونان':'كرتون',
+  'كراتين':'كرتون','كرتان':'كرتون','كرتين':'كرتون','كرتونات':'كرتون',
+  'حبه':'حبه','حبتين':'حبه','حبات':'حبه','علبه':'علبه','علبتين':'علبه','علب':'علبه',
+};
+const _dual = {'كرتونين','كرتونان','حبتين','علبتين','كرتين','كرتان'};
+const _measures = {'مل','ملي','لتر','جرام','غرام','كيلو','كجم','جم'};
+const _ignore = {
+  'يا','زازا','zaza','لو','سمحت','لي','من','في','علي','الي','للسله','سله','بالسله',
+  'عن','بليز','بس','الله','يعافيك','عدد','حق','عندي','فضلك','فضلا','كمان',
+};
 class _Instruction {
   final String op, name, unit;
   final int count;
   const _Instruction(this.op, this.name, this.count, this.unit);
-  String get label => 'إضافة • $name • $count $unit';
 }
 
-List<_Instruction> _parse(String raw) {
-  final q = _normal(raw.replaceAll(RegExp('[،,]'), ' و '))
-      .replaceAll(RegExp(r'^(يا )?(زازا|zaza) '), '');
-  if (RegExp(r'(^| )(لا|ما|مش|بدون|الا|الغ|لكن|اذا|نص|نصف|ربع|او|ريال|الف|تتجاوز)( |$)').hasMatch(q)
-      || RegExp(r'\d[.٫]\d|[-−]\d').hasMatch(raw)) return [];
-  final parts = q.split(RegExp(r'\s+و\s+|\s+و(?=كرتون|حبه|علبه|حط|ضيف|اضف|شيل|زيد|احذف|خلي|اثنين|ثلاث|اربع|خمس|\d)'));
+// Keep the standalone negation "ما" distinct from "ماء" before normalization.
+String _cartText(String text) => _normal(text.replaceAll(
+    RegExp(r'ماء(?=$|[\s،,.؟!])'), 'مياه'))
+    .replaceAllMapped(RegExp(r'(\d)(?=مل|ملي|لتر|جرام|غرام|كيلو|كجم|جم|كرتون|كراتين|حبات|علب)'), (match) => '${match[1]} ');
+
+String _productTerm(String word) {
+  final t = _term(word);
+  return const {
+    'مويه':'مياه', 'مويا':'مياه', 'ميا':'مياه', 'صغيره':'صغير',
+    'كبيره':'كبير', 'متوسطه':'وسط', 'متوسط':'وسط', 'ملي':'مل', 'غرام':'جرام',
+  }[t] ?? t;
+}
+
+// Combine spoken tens before splitting the conjunction between products.
+List<String> _quantities(String text) {
+  final words = text.split(' ');
+  final out = <String>[];
+  for (var j = 0; j < words.length; j++) {
+    final word = words[j];
+    final joined = word.startsWith('و') && !_numbers.containsKey(word);
+    final base = joined ? word.substring(1) : word;
+    final n = _numbers[base] ?? (base == 'احد' ? 1 : null);
+    if (n != null && n < 10 && j + 1 < words.length) {
+      final next = words[j + 1];
+      if (next == 'عشر' || next == 'عشره') {
+        out.add("${joined ? 'و' : ''}${10 + n}");
+        j++;
+        continue;
+      }
+      if (next.startsWith('و')) {
+        final separate = next == 'و' && j + 2 < words.length;
+        final tens = _numbers[separate ? words[j + 2] : next.substring(1)];
+        if (tens != null && tens >= 20 && tens < 100) {
+          out.add("${joined ? 'و' : ''}${tens + n}");
+          j += separate ? 2 : 1;
+          continue;
+        }
+      }
+    }
+    out.add(word);
+  }
+  return out;
+}
+
+({List<_Instruction> items, bool review})? _parse(String raw) {
+  final digits = ArabicNormalizer.normalizeDigits(raw);
+  if (RegExp(r'\d[.,،٬٫]\d|[-−]\s*\d|[/+%٪]').hasMatch(digits)) return null;
+  var q = _cartText(raw.replaceAll(RegExp(r'[،,؛\n]+'), ' و '))
+      .replaceFirst(RegExp(r'^(يا )?(زازا|zaza) (و )?'), '')
+      .replaceFirst(RegExp(r'^(لو سمحت|من فضلك) (و )?'), '')
+      .replaceAll(RegExp(r' و و(?= |كرتون|كراتين|علب|حب|ضيف|اضف|زد|زيد|حط|[0-9]|اثن|ثلاث|اربع|خمس|ست|سبع|ثمان|تسع|عشر)'), ' و');
+  if (RegExp(r'(^| )(لا|ما|مش|ولا|بدون|الا|الغ|لكن|اذا|نص|نصف|ربع|او|ريال|الف|الاف|'
+      r'تتجاوز|غير|بدل|عدا|ولاتضيف|ولاتحط|ولاتشيل|ولاتحذف|بلاش|مو|ميه|مئه)( |$)').hasMatch(q)) return null;
+  final tail = RegExp(r' (?:و ?)?(?:حطهن|حطهم|حطها|ضيفهم|ضيفهن|ضيفها|اضفهم|اضفهن|اضفها)(?:(?: في| علي)? السله| بالسله| للسله)?$');
+  final explicitList = tail.hasMatch(q);
+  if (explicitList) {
+    q = q.replaceFirst(tail, '').replaceFirst(RegExp(r'^شوف ?لي '), '');
+  }
+  // An unambiguous single instruction can run immediately. A list, a
+  // shorthand quantity, or a trailing verb must be reviewed before adding.
+  final parts = <List<String>>[<String>[]];
+  for (final token in _quantities(q)) {
+    var word = token;
+    if (token.startsWith('و') && !_numbers.containsKey(token)) {
+      final rest = token.substring(1);
+      if (rest.isEmpty || _packWords.containsKey(rest) || _verbs.containsKey(rest) ||
+          _numbers.containsKey(rest) || int.tryParse(rest) != null) {
+        if (parts.last.isEmpty || parts.length == 8) return null;
+        parts.add(<String>[]);
+        if (rest.isEmpty) continue;
+        word = rest;
+      }
+    }
+    if (word.isNotEmpty) parts.last.add(word);
+  }
   final result = <_Instruction>[];
-  String operation = '';
-  for (final part in parts) {
-    final words = part.split(' ');
+  String operation = explicitList ? 'add' : '';
+  var review = explicitList || parts.length > 1;
+  for (final words in parts) {
     String unit = '';
     int? number;
     final product = <String>[];
-    bool verb = false;
-    for (var j=0; j<words.length; j++) {
+    if (words.isEmpty) return null;
+    for (var j = 0; j < words.length; j++) {
       final t = _term(words[j]);
-      if (_verbs.containsKey(t)) {
-        if (verb && operation != _verbs[t]) return [];
-        operation = _verbs[t]!;
-        verb = true;
+      final verb = _verbs[t];
+      if (verb != null) {
+        if (operation.isNotEmpty && operation != verb) return null;
+        operation = verb;
         continue;
       }
-      if (const {'يا','زازا','zaza','لو','سمحت','لي','من','في','علي','الي','للسله','سله','بالسله','عن','بليز','بس','الله','يعافيك','عدد','حق','عندي','إلى'}.contains(t)) continue;
-      if (const ['كرتون','كرتونه','كرتونين','كراتين','كرتان','كرتين','حبه','حبتين','حبات','علبه','علبتين','علب'].contains(t)) {
-        if (unit.isNotEmpty) return [];
-        unit = t.startsWith('ك') ? 'كرتون' : t.startsWith('ح') ? 'حبه' : 'علبه';
-        if (['كرتونين','حبتين','علبتين','كرتين','كرتان'].contains(t)) {
-          if (number != null && number != 2) return [];
+      if (_ignore.contains(t)) continue;
+      final pack = _packWords[t];
+      if (pack != null) {
+        if (unit.isNotEmpty) return null;
+        unit = pack;
+        if (_dual.contains(t)) {
+          if (number != null && number != 2) return null;
           number = 2;
         }
         continue;
       }
       final n = int.tryParse(t) ?? _numbers[t];
-      if (n != null && !(j+1 < words.length && ['مل','لتر','جرام','كيلو'].contains(words[j+1]))) {
-        if (number != null || n < 1 || n > 999) return [];
+      if (n != null && j + 1 < words.length && _measures.contains(words[j + 1])) {
+        product.add(n.toString());
+      } else if (n != null) {
+        if (number != null || n < 1 || n > 999) return null;
         number = n;
-      } else if (t.isNotEmpty) { product.add(t); }
+      } else {
+        product.add(_productTerm(t));
+      }
     }
-    if (operation.isEmpty || (product.isEmpty && !['set','less','add','remove'].contains(operation))) return [];
-    if (product.isEmpty && number == null && unit.isEmpty) return [];
-    if (operation == 'set' && number == null) return [];
-    result.add(_Instruction(operation == 'remove' && (number != null || unit.isNotEmpty)
-        ? 'less' : operation, product.join(' '), number ?? 1, unit));
+    if (operation.isEmpty) {
+      if (unit.isEmpty || product.isEmpty) return null;
+      operation = 'add';
+      review = true;
+    }
+    if (product.isEmpty && (review || operation == 'price' || (number == null && unit.isEmpty))) return null;
+    if (operation == 'add' && number != null && number >= 10 && product.isNotEmpty) review = true;
+    if (operation == 'set' && number == null) return null;
+    final op = operation == 'remove' && (number != null || unit.isNotEmpty) ? 'less' : operation;
+    result.add(_Instruction(op, product.join(' '), number ?? 1, unit));
   }
-  return result.length <= 8 ? result : [];
+  if (parts.length > 1 && operation != 'add' && operation != 'price') return null;
+  return (items: result, review: review && operation == 'add');
 }
 
 Iterable<CartItem> _packs(ProductModel p) sync* {
@@ -83,20 +182,46 @@ Iterable<CartItem> _packs(ProductModel p) sync* {
   }
 }
 
-String _indexText(CartItem i) {
+List<String> _indexText(CartItem i) {
   final size = i.selectedVariant?.sizeMl ?? i.selectedUnit?.sizeMl ?? i.product.sizeMl;
-  return _normal('${_description(i)} ${i.selectedVariant?.sizeText ?? ''} '
-      '${size == null ? '' : '${size.round()} مل'}').split(' ').map(_term).join(' ');
+  return _cartText('${_description(i)} ${i.selectedVariant?.sizeText ?? ''} '
+      '${size == null ? '' : '${size.round()} مل'}').split(' ').map(_productTerm).toList();
 }
-bool _matches(CartItem i, String query) {
-  final title = _indexText(i);
-  return _normal(query).split(' ').map(_term).every((t) =>
-      t.isNotEmpty && (RegExp(r'^\d+$').hasMatch(t)
-          ? title.split(' ').contains(t) : title.split(' ').any((v) =>
-              v == t || (t.length >= 3 && v.startsWith(t)))));
+// The query is normalized once, even when the catalog has thousands of packs.
+bool Function(CartItem) _matching(String query) {
+  final terms = _cartText(query).split(' ').map(_productTerm).toList();
+  return (CartItem item) {
+    final title = _indexText(item);
+    return terms.every((t) => t.isNotEmpty && (int.tryParse(t) != null
+        ? title.contains(t)
+        : title.any((v) => v == t || (t.length >= 3 && v.startsWith(t)))));
+  };
+}
+
+int? _choiceNumber(String q) {
+  final word = q.replaceFirst(RegExp(r'^(اختار |اختر |ابغي |اشتي )'), '')
+      .replaceFirst(RegExp(r'^(الخيار |العبوه )?(رقم )?'), '');
+  const positions = {
+    'اول': 1, 'اولي': 1, 'ثاني': 2, 'ثانيه': 2, 'ثالث': 3, 'ثالثه': 3,
+    'رابع': 4, 'رابعه': 4, 'خامس': 5, 'خامسه': 5, 'سادس': 6, 'سادسه': 6,
+    'سابع': 7, 'سابعه': 7, 'ثامن': 8, 'ثامنه': 8,
+  };
+  return positions[_term(word)] ?? _numbers[word] ?? int.tryParse(word);
 }
 
 extension _Commands on _ZazaState {
+  void clearRequest() {
+    pending = [];
+    choices = [];
+    notes = [];
+    plan = [];
+    draftLines.clear();
+    preparingList = false;
+    spendingLimit = null;
+    basedOn = null;
+    requestText = '';
+  }
+
   Future<void> respond(String raw, {CartItem? choice, required bool approved}) async {
     var q = _normal(raw);
     if (lastTopic == 'reports' && RegExp(r'^(طيب )?و?(امس|البارح|اليوم|الاسبوع|الشهر)( الماضي)?$').hasMatch(q)) {
@@ -104,25 +229,33 @@ extension _Commands on _ZazaState {
     }
     if(!q.contains('ربح')) lastTopic = '';
     if (q == 'تراجع' || q == 'رجع السله' || q == 'الغ اخر تعديل') {
-      pending.clear(); choices = []; suggestions = []; plan = []; reviewAll = false;
+      clearRequest();
       final restored = before != null && after != null &&
           ref.read(cartProvider.notifier).undoAssistantEdit(after!, before!);
       before = after = null;
       lastKey = '';
       return say(restored ? 'رجّعت السلة مثل ما كانت.' : 'لا يوجد تعديل يمكن التراجع عنه بأمان.', link: 'cart');
     }
-    if (approved && plan.isNotEmpty) return applyPlan();
-    plan = [];
-    if (approved && suggestions.isNotEmpty) {
-      reviewAll = true;
-      pending = List.of(suggestions); suggestions = []; choices = []; notes = [];
-      return runCart(forceReview: true);
+    const approvals = {'اعتمد الاضافه', 'اضف المقترح', 'ضيف المقترح', 'اعتمد المقترح'};
+    if (plan.isNotEmpty && (approved || approvals.contains(q))) return applyPlan();
+    if ((plan.isNotEmpty || choices.isNotEmpty) &&
+        const {'الغا', 'الغ', 'لا', 'وقف', 'خلاص', 'كنسل'}.contains(q)) {
+      clearRequest();
+      return say('ألغيت الاقتراح. لم أغيّر السلة.');
     }
     if (pending.isNotEmpty && choices.isNotEmpty) {
-      final List<CartItem> selected = choice == null ? choices.where((v) => _matches(v, q)).toList() : [choice];
-      if (selected.length == 1) return runCart(choice: selected.first,forceReview:reviewAll);
+      if (choice != null) return runCart(choice: choice);
+      final number = _choiceNumber(q);
+      if (number != null && number >= 1 && number <= choices.length) {
+        return runCart(choice: choices[number - 1]);
+      }
+      final selected = choices.where(_matching(raw)).toList();
+      if (selected.length == 1) return runCart(choice: selected.single);
+      if (number != null || selected.isNotEmpty) {
+        return say('اختر عبوة من القائمة أو قل رقمها من ١ إلى ${choices.length}.');
+      }
     }
-    pending = []; choices = []; suggestions = []; notes = []; reviewAll = false;
+    clearRequest();
     bool has(String pattern) => RegExp('(^| )(?:$pattern)' + r'( |$)').hasMatch(q);
     if (has('اهلا|هلا|مرحبا|سلام|السلام|شكرا|مشكور') && q.split(' ').length <= 4) {
       return say('حياك الله! كيف أساعدك في وصال؟');
@@ -164,10 +297,14 @@ extension _Commands on _ZazaState {
     if (has('توقيع|التوقيع|توقيعي')) {
       return say('افتح طلباتي واضغط عرض التوقيع الإلكتروني تحت الطلب إذا أُرفق توقيع الاستلام.', link: 'orders');
     }
-    if (has('لا|لاتضيف|لاتحذف|لاتشيل|لاتحط|لاتعدل|ماتضيف') && has('السله|ضيف|اضف|حط|شيل|احذف|عدل|زيد|نقص|لاتضيف|لاتحط|لاتحذف')) {
+    if (has('لاتضيف|لاتحذف|لاتشيل|لاتحط|لاتعدل|ماتضيف|ماتشيل|ماتحذف') ||
+        (has('لا|مش|ولا|بلاش') && has('السله|ضيف|اضف|حط|شيل|احذف|عدل|زيد|نقص|تضيف|تشيل|تحط|تحذف'))) {
       return say('حاضر، تركت السلة كما هي.',link:'cart');
     }
-    if (has('السله|سلتي') && !has('جهز|جهزلي|سوي|سويلي|اعمل|كرتون|كراتين|كرتونين|تموين|ميزانيه') && !has('ضيف|اضف|زيد|شيل|حط|عدل|احذف|حطلي|ضيفلي|خلي|امسح|اشتي|زود|نقص|اريد')) {
+    if (has('السله|سلتي') && !has('تموين|ميزانيه') &&
+        !q.split(' ').any((t) => _packWords.containsKey(_term(t)) ||
+            (_verbs.containsKey(t) && _verbs[t] != 'price')) &&
+        !RegExp(r'(^| )و?(حط|ضيف|اضف)(هن|هم|ها)( |$)').hasMatch(q)) {
       await ref.read(cartProvider.notifier).ready;
       if (!active) return;
       final cart = ref.read(cartProvider);
@@ -245,7 +382,7 @@ extension _Commands on _ZazaState {
     if (has('متجري|تساعدني|مساعده|تقدر|تسوي')) {
       return say('أقدر أراجع معك المخزون والفواتير والورديات وأجهّز سلة مشترياتك.',link:'store');
     }
-    if (q.length > 200 || q.isEmpty) return say(_scopeReply);
+    if (q.length > 240 || q.isEmpty) return say(_scopeReply);
     if (has('كم') && !has('سعر|بكم|ارخص|قيمه|حق|كرتون|حبه|علبه')) return say(_scopeReply);
     if (has('ارخص') && !has('ضيف|اضف|حط|شيل|زيد|احذف')) {
       const skipWords = {
@@ -257,14 +394,16 @@ extension _Commands on _ZazaState {
     if (has('طلب|كيف|هل') && has('المنتج|منتج|اشتري|الشركه|اضيف')) {
       return say('افتح تسوّق واختر الصنف والشركة ثم حدّد الحجم والوحدة. أو قل لي ضيف كرتون واذكر المنتج.',link:'shop');
     }
-    pending = _parse(raw);
-    if (pending.isNotEmpty && !has('كيف|هل|ممكن|لماذا|ليش|لا|تجنب')) {
+    final parsed = _parse(raw);
+    if (parsed != null && !has('كيف|هل|لماذا|ليش|لا|تجنب')) {
+      requestText = raw;
+      pending = parsed.items;
+      preparingList = parsed.review;
       return runCart();
     }
-    pending = [];
-    if (has('سله|السله|كراتين|كرتون|ضيف|شملان|منتج|شراء|اشتري|اعطني|ابغي|اطلبلي|مياه|تموين')) {
-      cloudQuestion = raw;
-      return say('وضح لي الصنف والكمية، مثل «ضيف كرتونين مياه شملان». لم تتغير السلة.');
+    if (has('سله|السله|كراتين|كرتونين|كرتون|حبه|علبه|اضف|حط|ضيف|شملان|منتج|شراء|اشتري|اعطني|ابغي|اطلبلي|مياه|تموين|اشتي|احذف|نقص')) {
+      requestText = raw;
+      return say('اكتب الكمية والصنف لكل عبوة، مثل «كرتونين حليب و٣ علب تونة». افصل الحذف عن الإضافة. لم تتغيّر السلة.');
     }
     return say(_scopeReply);
   }
@@ -272,8 +411,9 @@ extension _Commands on _ZazaState {
   Future<void> lowest(String name) async {
     final data = await ref.read(productsProvider(null).future).timeout(const Duration(seconds:14));
     if (!active) return;
+    final matches = _matching(name);
     final ids = data.where((p)=>p['is_active']!=false && p['is_deleted']!=true)
-        .map(ProductModel.fromMap).where((p)=>_packs(p).any((i)=>_matches(i,name)))
+        .map(ProductModel.fromMap).where((p)=>_packs(p).any(matches))
         .map((p)=>p.id).take(41).toList();
     if (ids.length>40) return say('حدّد الحجم أو الشركة حتى أقارن العبوات بدقة.',link:'shop');
     if (ids.isEmpty) return say('لم أجد هذه العبوة في المنتجات المحمّلة.',link:'shop');
@@ -281,7 +421,7 @@ extension _Commands on _ZazaState {
     if (!active) return;
     final options = live.where((r)=>r['is_active']!=false && r['is_deleted']!=true)
       .map(ProductModel.fromMap).expand(_packs).where((i)=>i.unitLabel=='كرتون' &&
-        _matches(i,name) && (i.selectedVariant?.stock??i.product.baseStock)>=1).toList()
+        matches(i) && (i.selectedVariant?.stock??i.product.baseStock)>=1).toList()
         ..sort((a,b)=>a.unitPrice.compareTo(b.unitPrice));
     if (options.isEmpty) return say('لا توجد كراتين متاحة لهذا الصنف ضمن النتائج الحالية.',link:'shop');
     final i=options.first;
@@ -359,73 +499,85 @@ extension _Commands on _ZazaState {
     if (!s.own || !identical(basedOn, ref.read(cartProvider))) return say('تغيّرت السلة. اطلب اقتراحًا جديدًا.',link:'cart');
     final raw = await readLiveCatalog(proposed.map((i)=>i.product.id));
     if(!active || !identical(basedOn,ref.read(cartProvider))) return say('راجع السلة من جديد.',link:'cart');
-    final fresh = {for(final row in raw)
-      if(row['is_active']!=false && row['is_deleted']!=true)
-        for(final item in _packs(ProductModel.fromMap(row))) item.cartKey:item};
+    final activeProducts = {
+      for (final row in raw)
+        if (row['is_active'] != false && row['is_deleted'] != true)
+          row['id'].toString(): ProductModel.fromMap(row),
+    };
+    final fresh = {
+      for (final product in activeProducts.values)
+        for (final item in _packs(product)) item.cartKey: item,
+    };
     if(proposed.any((i)=>fresh[i.cartKey]?.unitPrice!=i.unitPrice ||
         fresh[i.cartKey]?.selectedUnit?.qty!=i.selectedUnit?.qty)) {
-      return say('تغيّر سعر أو حجم عبوة. لم أعدّل السلة. اطلب اقتراحًا جديدًا.');
+      // Reuse the just-verified documents when the user edits the list.
+      final checked = proposed.map((i) => i.product.id).toSet();
+      if (catalog != null) {
+        catalog = [
+          for (final product in catalog!)
+            if (!checked.contains(product.id)) product,
+          ...activeProducts.values,
+        ];
+      }
+      return say('تغيّر السعر أو العبوة. لم أعدّل السلة. راجع الطلب من جديد.');
     }
-    final basket = ref.read(cartProvider.notifier);
     final original = ref.read(cartProvider);
-    for(final i in proposed) {
-      final freshItem=fresh[i.cartKey]!;
-      final old=original[i.cartKey];
-      if(old!=null && (old.unitPrice!=freshItem.unitPrice || old.selectedUnit?.qty!=freshItem.selectedUnit?.qty)) {
-        basket.undoAssistantEdit(ref.read(cartProvider),original);
-        return say('تغيّرت أسعار السلة. راجعها قبل الإضافة.',link:'cart');
-      }
-      basket.addItem(freshItem.product,i.quantity,unit:freshItem.selectedUnit,variant:freshItem.selectedVariant);
-      if (basket.quantityOf(i.cartKey)!=(old?.quantity??0)+i.quantity ||
-          (spendingLimit!=null && (ref.read(cartTotalProvider)*100).round()>spendingLimit!)) {
-        basket.undoAssistantEdit(ref.read(cartProvider),original);
-        return say('تغيّر المتاح أو تجاوزت السلة الميزانية. لم أعتمد الإضافات.',link:'cart');
-      }
+    final additions = [
+      for (final item in proposed)
+        fresh[item.cartKey]!.copyWith(quantity: item.quantity),
+    ];
+    final saved = ref.read(cartProvider.notifier).addAssistantPlan(
+      original, additions, limitCents: spendingLimit,
+    );
+    if (!saved) {
+      return say('راجع الكميات المتاحة والأسعار والميزانية. لم أضف أي صنف.', link: 'cart');
     }
+    requestText = '';
     before=original;
     after=ref.read(cartProvider);
     lastKey=proposed.last.cartKey;
     return say('جهزت السلة • ${ledgerMoney(ref.read(cartTotalProvider))} ر.ي قبل التوصيل. لم أرسل الطلب.',link:'cart');
   }
 
-  Future<void> interpret(String raw) async {
-    if (!s.own || s.offline || s.data['zazaCloud'] != true) return say('استخدم أوامر وصال المحلية الآن.');
-    if (raw.length > 200 || RegExp(r'\d{6}').hasMatch(_normal(raw))) {
-      return say('اكتب الأصناف من دون أرقام حسابات أو هواتف.');
-    }
-    try {
-      final result = await FirebaseFunctions.instanceFor(region: 'us-central1')
-          .httpsCallable('zazaIntent', options: HttpsCallableOptions(timeout: const Duration(seconds: 12)))
-          .call({'text': raw, 'consent': 'openai-cart-once-v1'});
-      if (!active) return;
-      final data = obj(jsonDecode(jsonEncode(result.data)));
-      final commands = rows(data['items']);
-      if (commands.isEmpty || commands.length > 6) return say(_scopeReply);
-      final safe = <_Instruction>[];
-      for (final r in commands) {
-        final name = _normal(r['name']?.toString() ?? '');
-        final unit = _normal(r['unit']?.toString() ?? '');
-        final count = val(r['quantity']);
-        if (count < 1 || count > 99 || name.length < 2 ||
-            !_normal(raw).contains(name) || !['كرتون','حبه','علبه',''].contains(unit)) {
-          return say('لم أتأكد من الأصناف. اكتب الاسم والكمية من فضلك.');
-        }
-        safe.add(_Instruction('add', name, count, unit));
+  // Preview the whole list using catalog data already loaded for this sheet.
+  // No cart mutation or additional price reads until the merchant confirms.
+  Future<void> previewList(List<(_Instruction, CartItem)> resolved) async {
+    for (final (cmd, item) in resolved) {
+      if (draftLines.any((i) => i.cartKey == item.cartKey)) {
+        notes.add('تكررت عبوة ${_description(item)}. حدّد كميتها في سطر واحد.');
+      } else {
+        draftLines.add(item.copyWith(quantity: cmd.count));
       }
-      suggestions = safe;
-      await say('هل هذا ما تقصده؟ لم تُضف أي بضاعة بعد.\n${safe.map((i)=>i.label).join('\n')}');
-    } catch (_) {
-      await say('الفهم الإضافي غير متاح الآن. تقدر تقول «ضيف كرتون حليب» أو تستخدم البحث.');
     }
+    if (notes.isNotEmpty || (choices.isEmpty && draftLines.isEmpty)) {
+      final reason = notes.join('\n');
+      final original = requestText;
+      clearRequest();
+      requestText = original;
+      return say('$reason\nلم أغيّر السلة. عدّل الطلب وأرسله من جديد.');
+    }
+    if (choices.isNotEmpty) {
+      return say('حدّد عبوة «${pending.first.name}» بالاسم أو الرقم. سأعرض القائمة كاملة قبل الإضافة.');
+    }
+    plan = List<CartItem>.of(draftLines);
+    draftLines.clear();
+    preparingList = false;
+    final total = plan.fold<double>(0, (sum, i) => sum + i.total);
+    return say('قائمة للمراجعة • ${plan.length} أصناف\n'
+        'قيمة الإضافات التقديرية ${ledgerMoney(total)} ر.ي قبل التوصيل.\n'
+        'قل «اعتمد الإضافة» أو عدّل الطلب. سأتأكد من الأسعار والكميات قبل الإضافة.');
   }
 
-  Future<void> runCart({CartItem? choice, bool forceReview = false}) async {
+  Future<void> runCart({CartItem? choice}) async {
     final cart = ref.read(cartProvider.notifier);
     await cart.ready;
     if (!active || !s.own) return;
     final snapshot = ref.read(cartProvider);
-    final continuing = choice != null && identical(snapshot, after);
-    final start = continuing ? before : snapshot;
+    if (choice != null && !identical(snapshot, basedOn)) {
+      clearRequest();
+      return say('تغيّرت السلة أثناء الاختيار. أعد الطلب بعد المراجعة.', link: 'cart');
+    }
+    basedOn = snapshot;
     choices = [];
     if (pending.isEmpty) return say('اكتب طلبك من جديد.');
     if (pending.any((x) => (x.op == 'add' || x.op == 'price') && x.name.isNotEmpty) && catalog == null) {
@@ -441,15 +593,17 @@ extension _Commands on _ZazaState {
       final cmd = pending.first;
       final existing = cmd.name.isEmpty || ['less','remove','set'].contains(cmd.op);
       final source = existing ? snapshot.values : (catalog ?? <ProductModel>[]).expand(_packs);
+      final matches = _matching(cmd.name);
       var candidates = first != null ? <CartItem>[first] : source.where((i) =>
           (cmd.unit.isEmpty || _normal(i.unitLabel) == cmd.unit) &&
-          (cmd.name.isEmpty ? i.cartKey == lastKey : _matches(i, cmd.name))).take(9).toList();
-      final explicit = first != null;
+          (cmd.name.isEmpty ? i.cartKey == lastKey : matches(i))).take(9).toList();
       first = null;
       if (candidates.isEmpty && !existing && RegExp(r'(^| )(صغير|كبير|وسط)( |$)').hasMatch(cmd.name)) {
         final brand = cmd.name.split(' ').where((w)=> !['صغير','كبير','وسط'].contains(w)).join(' ');
         if (brand.length >= 2) {
-          candidates = source.where((i) => (cmd.unit.isEmpty || _normal(i.unitLabel)==cmd.unit) && _matches(i,brand)).take(9).toList();
+          final byBrand = _matching(brand);
+          candidates = source.where((i) =>
+              (cmd.unit.isEmpty || _normal(i.unitLabel) == cmd.unit) && byBrand(i)).take(9).toList();
           if(candidates.isNotEmpty && candidates.length <= 8) {
             choices = candidates;
             break;
@@ -462,7 +616,7 @@ extension _Commands on _ZazaState {
         pending.removeAt(0);
         continue;
       }
-      if (candidates.length > 1 || (forceReview && !explicit)) {
+      if (candidates.length > 1) {
         final preferred = await _preferred(cmd.name);
         if (!active) return;
         final pos = candidates.indexWhere((i) => i.cartKey == preferred);
@@ -473,6 +627,7 @@ extension _Commands on _ZazaState {
       resolved.add((cmd, candidates.single));
       pending.removeAt(0);
     }
+    if (preparingList) return previewList(resolved);
     final ids = resolved.where((p) => ['price','add','set'].contains(p.$1.op))
         .map((p) => p.$2.product.id).toSet();
     final fresh = <String,CartItem>{};
@@ -542,13 +697,13 @@ extension _Commands on _ZazaState {
       }
     }
     if (!identical(snapshot,ref.read(cartProvider))) {
-      before = start;
+      before = snapshot;
       after = ref.read(cartProvider);
     }
     if (choices.isNotEmpty) {
-      return say('${notes.isEmpty ? '' : '${notes.join('\n')}\n'}أي عبوة تقصد؟ اختر باللمس أو قل الحجم.');
+      return say('${notes.isEmpty ? '' : '${notes.join('\n')}\n'}أي عبوة تقصد؟ اختر باللمس أو قل الحجم أو رقم الخيار.');
     }
-    if (resolved.isEmpty && notes.isNotEmpty && heard.length < 200) cloudQuestion = heard;
+    if (resolved.isNotEmpty) requestText = '';
     final total = ledgerMoney(ref.read(cartTotalProvider));
     await say('${notes.join('\n')}\nمجموع المنتجات في السلة $total ر.ي', link:'cart');
   }

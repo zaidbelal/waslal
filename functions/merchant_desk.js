@@ -75,7 +75,7 @@ module.exports=function shopModule({db,contentId}) {
    ]);
    const customers=people?rows(people).slice(0,150).map(v=>({id:v.id,name:v.name,
      ...(roles.own?{balance:Math.round(v.current_balance*100),due:v.due_on||""}:{})})):[];
-   return {...catalog,deskVersion:2,zazaCloud:roles.own && process.env.ZAZA_OPENAI_ENABLED==="true",roles,today,shift:shift.data()||{},days:stats?rows(stats):[],
+   return {...catalog,deskVersion:2,roles,today,shift:shift.data()||{},days:stats?rows(stats):[],
      needs:rows(wants).slice(0,100),moreNeeds:wants.size>100,people:customers,morePeople:!!people&&people.size>150,
      staff:staff?rows(staff):[],log:log?rows(log):[],moreLog:!!log&&log.size===40,area:system?.data()?.area||"",
      best:best?rows(best):[],profit:profit?rows(profit):[]};

@@ -193,6 +193,7 @@ class CartNotifier extends StateNotifier<Map<String, CartItem>> {
     CartItem targetItem, {
     String? ignoreKey,
     Set<String> ignoreKeys = const {},
+    Map<String, CartItem>? basket,
   }) {
     final double availableStock =
         targetItem.selectedVariant?.stock ?? targetItem.product.baseStock;
@@ -208,7 +209,7 @@ class CartNotifier extends StateNotifier<Map<String, CartItem>> {
     double usedCartonsByOtherUnits = 0.0;
     final String targetVarId = targetItem.selectedVariant?.id ?? '';
 
-    for (final entry in state.entries) {
+    for (final entry in (basket ?? state).entries) {
       if (entry.key == ignoreKey || ignoreKeys.contains(entry.key)) continue;
       final other = entry.value;
       if (other.product.id == targetItem.product.id &&
@@ -237,6 +238,39 @@ class CartNotifier extends StateNotifier<Map<String, CartItem>> {
     if (old == null || requested < 1 || requested > _maxUnitsAllowedFor(fresh, ignoreKey: key)) return false;
     if (old.quantity == requested) return true;
     state = {...state, key: fresh.copyWith(quantity:requested)};
+    _save();
+    return true;
+  }
+
+  // Validate all packs against the same draft, including other units of the
+  // same variant. Publish and persist a single state only when every line fits.
+  bool addAssistantPlan(
+    Map<String, CartItem> expected,
+    List<CartItem> additions, {
+    int? limitCents,
+  }) {
+    if (!_isLoaded || !identical(state, expected) || additions.isEmpty) {
+      return false;
+    }
+    final next = Map<String, CartItem>.of(expected);
+    final seen = <String>{};
+    for (final item in additions) {
+      final key = item.cartKey;
+      if (!seen.add(key) || item.quantity < 1 || !item.unitPrice.isFinite ||
+          item.unitPrice <= 0) return false;
+      final old = next[key];
+      if (old != null && (old.unitPrice != item.unitPrice ||
+          old.selectedUnit?.qty != item.selectedUnit?.qty)) return false;
+      final quantity = (old?.quantity ?? 0) + item.quantity;
+      final available = _maxUnitsAllowedFor(item, ignoreKey: key, basket: next);
+      if (quantity > available) return false;
+      next[key] = item.copyWith(quantity: quantity);
+    }
+    if (limitCents != null) {
+      final amount = next.values.fold<double>(0, (total, i) => total + i.total);
+      if (!amount.isFinite || (amount * 100).round() > limitCents) return false;
+    }
+    state = next;
     _save();
     return true;
   }
