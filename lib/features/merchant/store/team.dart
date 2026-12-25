@@ -63,15 +63,24 @@ List<Widget> team(BuildContext c, Shop s) {
   final sh = s.shift,
       expected = val(sh['opening']) + val(sh['cash']) - val(sh['expense']);
   return [
+    if(s.data.isNotEmpty)...[
+      _summary(c,s.opened?Icons.lock_open_rounded:Icons.lock_outline_rounded,
+        s.opened?'الوردية مفتوحة':'الوردية مغلقة',
+        s.opened?'${s.roles["name"]??""} • منذ ${stamp(sh["at"])}':'عُدّ النقد الموجود بالدرج وأدخل رصيد البداية لبدء البيع.',
+        stats:s.opened?[('الفواتير','${val(sh["count"])}'),('معلّقة','${s.drafts.length}'),('بانتظار التأكيد','${s.queue.length}')]:const []),
+      _links(c,[
+        if(s.opened) ('الكاشير',Icons.point_of_sale_rounded,()=>go(c,'sale')),
+        if(s.own) ('سجل المتجر',Icons.receipt_long_outlined,()=>go(c,'history')),
+        ('المخزون',Icons.inventory_2_outlined,()=>go(c,'stock')),
+      ])
+    ],
     if (s.opened) ...[
       if (s.queue.isNotEmpty)
         action('مراجعة العمليات قبل الإغلاق • ${s.queue.length}', Icons.sync, () => go(c,'sync')),
       pane(
           c,
           Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            heading('وردية ${s.roles['name']}'),
-            Text('بدأت ${stamp(sh['at'])}'),
-            line(c,'عدد الفواتير','${val(sh['count'])}'),
+            heading('حركة الصندوق'),
             line(c,'إجمالي المبيعات',money(val(sh['cash'])+val(sh['credit']))),
             if (s.drafts.isNotEmpty) line(c,'فواتير معلقة','${s.drafts.length}'),
             for (final p in [
@@ -141,15 +150,14 @@ List<Widget> team(BuildContext c, Shop s) {
           'فتح وردية', Icons.lock_open, s.busy ? null : () => openShift(c, s))
     ],
     heading('مساحة العمل'),
-    tile(c, 'نسخ معرّفي', s.uid, Icons.content_copy_rounded, tap: () {
+    tile(c, 'نسخ معرّف العمل', 'شاركه مع صاحب المتجر لإضافتك كعامل', Icons.content_copy_rounded, tap: () {
       Clipboard.setData(ClipboardData(text: s.uid));
       toast(c, 'تم النسخ');
     }),
     if (s.own) ...[
-      action(
-          'الدخول كعامل لدى متجر آخر',
+      tile(c,'الدخول كعامل لدى متجر آخر','استخدم معرّف صاحب المتجر',
           Icons.storefront_rounded,
-          s.busy || s.queue.isNotEmpty
+          tap:s.busy || s.queue.isNotEmpty || s.opened
               ? null
               : () async {
                   final v = await ask(c, 'متجر صاحب العمل', ['معرّف المالك'],
@@ -157,7 +165,8 @@ List<Widget> team(BuildContext c, Shop s) {
                       action: 'دخول');
                   if (v != null && c.mounted) await s.switchTo(v.first);
                 }),
-      heading('عمال متجري'),
+      if(s.opened) const Text('أغلق الوردية قبل تغيير المتجر.'),
+      heading('فريق المتجر • ${rows(s.data["staff"]).where((v)=>v["active"]==true).length} نشط'),
       action('إضافة عامل', Icons.person_add_alt_1_rounded,
           s.busy ? null : () => staffForm(c, s)),
       for (final v in rows(s.data['staff']))
@@ -189,10 +198,10 @@ List<Widget> team(BuildContext c, Shop s) {
                 : null)
     ] else
       action('العودة لمتجري', Icons.home_outlined,
-          s.busy ? null : () => s.switchTo(s.uid)),
+          s.busy || s.opened || s.queue.isNotEmpty ? null : () => s.switchTo(s.uid)),
     tile(c, 'عمليات تنتظر التأكيد', '${s.queue.length} عملية', Icons.sync,
         tap: () => go(c, 'sync')),
-    const PrivacyButton()
+    pane(c,const Row(children:[Expanded(child:Text('قفل المتجر وبصمة الجهاز')),PrivacyButton()]))
   ];
 }
 
@@ -226,10 +235,40 @@ List<Widget> syncView(BuildContext c, Shop s) => [
               c.mounted) await s.removeFailure(x);
         })
     ];
-List<Widget> activity(BuildContext c, Shop s) => [
-      heading('عمليات المتجر المؤكدة'),
-      if (s.log.isEmpty) const Text('لا توجد حركات حديثة متاحة.'),
-      for (final x in s.log)
+List<Widget> activity(BuildContext c, Shop s,Widget search,String query,
+    String filter,ValueChanged<String> change,VoidCallback clear) {
+  final key=ArabicNormalizer.normalize(query);
+  const groups=<String,List<String>>{
+    'البيع':['sale','split'],'المرتجعات':['partial','void'],'المخزون':['receive','item','need','resolve'],
+    'الورديات':['open','close'],'المصاريف':['expense'],
+  };
+  final logs=s.log;
+  final shown=logs.where((x){
+    if(filter=='اليوم' && x['day']!=s.today) return false;
+    if(groups.containsKey(filter) && !groups[filter]!.contains(x['kind'])) return false;
+    if(key.isEmpty) return true;
+    final text=[x['id'],x['title'],x['staff'],kindTitle(x['kind']),x['category'],x['day'],
+      for(final i in rows(x['lines'])) i['name']].whereType<String>().join(' ');
+    return ArabicNormalizer.normalize(text).contains(key);
+  }).toList();
+  return [
+      _summary(c,Icons.history_rounded,'عمليات المتجر','الحركات المؤكدة بتوقيت صنعاء • البحث ضمن المحمّل',
+        stats:[('محمّلة','${logs.length}'),('اليوم','${logs.where((v)=>v["day"]==s.today).length}'),
+          ('بانتظار التأكيد','${s.queue.length}')]),
+      _links(c,[('الورديات',Icons.schedule_rounded,()=>go(c,'team')),
+        ('التقارير',Icons.bar_chart_rounded,()=>go(c,'reports')),
+        if(s.queue.isNotEmpty) ('المزامنة',Icons.sync,()=>go(c,'sync'))]),
+      search,
+      _filters(['الكل','اليوم',...groups.keys],filter,change),
+      if(shown.isEmpty)
+        logs.isEmpty?_empty(c,Icons.receipt_long_outlined,'لا توجد عمليات مؤكدة',
+          'تظهر هنا حركات البيع والاستلام والمصاريف بعد تأكيدها.',label:s.opened?'فتح الكاشير':'الذهاب للورديات',
+          tap:()=>go(c,s.opened?'sale':'team')):
+          _empty(c,Icons.search_off_rounded,'لم نجد حركة مطابقة','جرّب اسم الصنف أو حمّل عمليات أقدم.',label:'إزالة الفلاتر',tap:clear),
+      for(final entry in shown.indexed)...[
+        if(entry.$1==0 || shown[entry.$1-1]['day']!=entry.$2['day'])
+          heading(entry.$2['day']==s.today?'اليوم':'${entry.$2["day"]??"سابقًا"}'),
+        for(final x in [entry.$2])
         tile(
             c,
             '${kindTitle(x['kind'])} • ${x['staff']}${x['voided'] == true ? ' • ملغاة' : ''}',
@@ -285,11 +324,13 @@ List<Widget> activity(BuildContext c, Shop s) => [
             await commit(c, s, 'void', {'sale': x['id'], 'shift': x['shift']});
           }
         }),
+      ],
       if (s.data['moreLog'] == true && s.log.isNotEmpty)
         TextButton(
             onPressed: s.busy ? null : () => s.more('log'),
             child: const Text('عمليات أقدم'))
     ];
+}
 
 class Promises extends ConsumerStatefulWidget {
   final String id, name;

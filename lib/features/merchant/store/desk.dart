@@ -143,6 +143,67 @@ Widget pane(BuildContext c, Widget child,
             borderRadius: BorderRadius.circular(21),
             border: Border.all(color: c.textPrimary.withValues(alpha: .07))),
         child: child);
+Widget _summary(BuildContext c,IconData icon,String title,String detail,
+    {List<(String,String)> stats=const []}) {
+  const muted=Color(0xffc4e6db);
+  return Container(
+    margin:const EdgeInsets.only(bottom:14),padding:const EdgeInsets.all(16),
+    decoration:BoxDecoration(borderRadius:BorderRadius.circular(23),
+      gradient:const LinearGradient(begin:Alignment.topRight,end:Alignment.bottomLeft,
+        colors:[Color(0xff105c4c),Color(0xff103338)]),
+      border:Border.all(color:mint.withValues(alpha:.25))),
+    child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+      Row(children:[
+        Container(padding:const EdgeInsets.all(10),decoration:BoxDecoration(
+          color:mint.withValues(alpha:.16),borderRadius:BorderRadius.circular(14)),
+          child:Icon(icon,color:const Color(0xff95f5cf),size:24)),
+        const SizedBox(width:12),
+        Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Text(title,style:const TextStyle(color:Colors.white,fontWeight:FontWeight.w800,fontSize:18)),
+          Text(detail,style:const TextStyle(color:muted,fontSize:12,height:1.6)),
+        ]))
+      ]),
+      if(stats.isNotEmpty)...[
+        const Divider(height:26,color:Colors.white24),
+        Row(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          for(final item in stats) Expanded(child:Column(children:[
+            Text(item.$2,textAlign:TextAlign.center,style:const TextStyle(color:Colors.white,fontSize:17,fontWeight:FontWeight.w800)),
+            Text(item.$1,textAlign:TextAlign.center,style:const TextStyle(color:muted,fontSize:12)),
+          ]))
+        ])
+      ]
+    ]));
+}
+
+Widget _links(BuildContext c,List<(String,IconData,VoidCallback)> links) =>
+    Padding(padding:const EdgeInsets.only(bottom:10),child:Wrap(spacing:8,runSpacing:6,children:[
+      for(final link in links) OutlinedButton.icon(
+        style:OutlinedButton.styleFrom(minimumSize:const Size(0,44),
+          padding:const EdgeInsets.symmetric(horizontal:13,vertical:10),
+          foregroundColor:c.isDark?const Color(0xff8ee5c1):pine,
+          side:BorderSide(color:(c.isDark?mint:pine).withValues(alpha:.35))),
+        icon:Icon(link.$2,size:18),label:Text(link.$1),onPressed:link.$3)
+    ]));
+
+Widget _empty(BuildContext c,IconData icon,String title,String detail,
+    {String? label,VoidCallback? tap}) => pane(c,Column(children:[
+      const SizedBox(height:6),
+      CircleAvatar(radius:26,backgroundColor:mint.withValues(alpha:.13),
+        child:Icon(icon,color:c.isDark?mint:pine,size:26)),
+      const SizedBox(height:10),
+      Text(title,textAlign:TextAlign.center,style:const TextStyle(fontWeight:FontWeight.w800,fontSize:16)),
+      const SizedBox(height:6),
+      Text(detail,textAlign:TextAlign.center,style:TextStyle(color:c.textSecondary,height:1.6)),
+      if(label!=null && tap!=null) TextButton(onPressed:tap,child:Text(label)),
+      const SizedBox(height:4)
+    ]));
+
+Widget _filters(List<String> names,String selected,ValueChanged<String> change) =>
+    SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(children:[
+      for(final name in names) Padding(padding:const EdgeInsetsDirectional.only(end:7),
+        child:ChoiceChip(label:Text(name),selected:selected==name,onSelected:(_)=>change(name)))
+    ]));
+
 Widget heading(String label) => Padding(
     padding: const EdgeInsets.fromLTRB(2, 10, 2, 10),
     child: Text(label,
@@ -373,14 +434,32 @@ class StorePage extends ConsumerStatefulWidget {
 
 class _Page extends ConsumerState<StorePage> {
   String query = '', filter = 'الكل';
+  final _input=TextEditingController();
+  @override
+  void dispose(){ _input.dispose(); super.dispose(); }
+  void _clear(){
+    _input.clear();
+    setState((){query=''; filter='الكل';});
+  }
+  Future<void> _scanStock(Shop s) async {
+    final g=s.generation;
+    final code=await scan(context);
+    if(!mounted || code==null || !s.valid(g)) return;
+    _input.text=code;
+    setState((){query=code;filter='الكل';});
+  }
   Widget search(String hint) => Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: TextField(
+          controller:_input,
           onChanged: (v) => setState(() => query = v),
           decoration: InputDecoration(
               filled: true,
               fillColor: context.bgCard,
               hintText: hint,
+              suffixIcon:query.isNotEmpty?IconButton(tooltip:'مسح البحث',onPressed:_clear,icon:const Icon(Icons.close)):
+                  widget.page=='stock'?IconButton(tooltip:'مسح باركود',onPressed:()=>_scanStock(ref.read(shopProvider)),
+                  icon:const Icon(Icons.qr_code_scanner_rounded)):null,
               prefixIcon: const Icon(Icons.search_rounded),
               border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(18),
@@ -414,12 +493,15 @@ class _Page extends ConsumerState<StorePage> {
       else if (k == 'zaza')
         action('اسأل زازا', Icons.graphic_eq, () => openZaza(c, s))
       else if (k == 'history')
-        ...activity(c, s)
+        ...activity(c,s,search('ابحث بالصنف أو العامل أو رقم الحركة'),query,filter,
+            (v)=>setState(()=>filter=v),_clear)
     ];
     final found = k == 'stock' ? filteredStock(s, query, filter) : <RowData>[];
     return Scaffold(
         backgroundColor: c.bgPage,
         appBar: AppBar(title: Text(pages[k]!.$1), actions: [
+          if(s.own && {'stock','history','team','needs'}.contains(k))
+            IconButton(tooltip:'اسأل زازا',onPressed:()=>openZaza(c,s),icon:const Icon(Icons.auto_awesome_rounded)),
           IconButton(
               icon: const Icon(Icons.refresh),
               tooltip: 'تحديث',
@@ -439,7 +521,10 @@ class _Page extends ConsumerState<StorePage> {
                     itemBuilder: (c, i) => i < parts.length
                         ? parts[i]
                         : found.isEmpty
-                            ? const Center(child: Text('لا توجد أصناف مطابقة'))
+                            ? s.catalog.isEmpty && query.isEmpty
+                                ? _empty(c,Icons.inventory_2_outlined,'المخزون بانتظار أول صنف',
+                                  s.own?'استلم طلب وصال أو أضف بضاعة من مورد آخر. حدّد سعر البيع لتظهر في الكاشير.':'اطلب من المالك إضافة الأصناف وتسعيرها.')
+                                : _empty(c,Icons.search_off_rounded,'لا توجد نتائج','غيّر البحث أو أزل التصفية.',label:'عرض الكل',tap:_clear)
                             : stockTile(c, s, found[i - parts.length])))));
   }
 }

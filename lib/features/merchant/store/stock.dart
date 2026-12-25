@@ -11,7 +11,7 @@ String packBalance(RowData i, int n) {
 }
 
 Future<void> editStock(BuildContext c, Shop s,
-    {RowData? item, String? barcode}) async {
+    {RowData? item, String? barcode, int? proposedPrice}) async {
   final i = item ?? <String, dynamic>{};
   final fresh = item == null;
   final scope = s.scope;
@@ -19,7 +19,7 @@ Future<void> editStock(BuildContext c, Shop s,
   final cost = averageCost(i);
   final data = await ask(
       c,
-      fresh ? 'صنف من مورد خارجي' : 'تحديث الصنف',
+      fresh ? 'صنف من مورد خارجي' : proposedPrice==null?'تحديث الصنف':'مراجعة سعر البيع',
       [
         'اسم الصنف',
         'باركود البيع • اختياري',
@@ -36,7 +36,7 @@ Future<void> editStock(BuildContext c, Shop s,
         i['name'] ?? '',
         barcode ?? i['barcode'] ?? '',
         i['unit'] ?? 'حبة',
-        fieldMoney(val(i['price'])>0 ? i['price'] : (cost*120+99)~/100),
+        fieldMoney(proposedPrice??(val(i['price'])>0 ? i['price'] : (cost*120+99)~/100)),
         '0',
         fieldMoney(i['purchase']),
         '${i['low'] ?? 3}',
@@ -47,7 +47,8 @@ Future<void> editStock(BuildContext c, Shop s,
       numeric: {3, 4, 5, 6, 8, 9},
       optional: {1, 7},
       help:
-          '${cost > 0 ? "متوسط التكلفة ${money(cost)} • اقتراح قابل للتعديل بإضافة 20% ${money((cost * 120 + 99) ~/ 100)} ر.ي\n" : ""}'
+          '${proposedPrice!=null ? "البيع الحالي ${money(i['price'])} والمقترح ${money(proposedPrice)} ر.ي. لن يتغير السعر حتى تحفظ.\n" : ""}'
+          '${proposedPrice==null && cost > 0 ? "متوسط التكلفة ${money(cost)} • اقتراح قابل للتعديل بإضافة 20% ${money((cost * 120 + 99) ~/ 100)} ر.ي\n" : ""}'
           'الرصيد الحالي ${val(i['qty'])} بالوحدة المفردة. أدخل الفرق فقط، وسالبًا للخصم. الصفر يُبقي الرصيد. حد السعر يخص عبوة وصال، و0 يلغي التنبيه.',
       validate: (v) {
     if (external) {
@@ -126,31 +127,68 @@ void refill(BuildContext c, Iterable<RowData> items) {
       c, MaterialPageRoute(builder: (_) => RefillScreen(order: order)));
 }
 
+Future<void> _inbound(BuildContext c,Shop s) async {
+  if(!s.own) return;
+  final g=s.generation;
+  await showModalBottomSheet<void>(context:c,isScrollControlled:true,useSafeArea:true,
+    showDragHandle:true,builder:(sheet)=>Consumer(builder:(ctx,ref,_) {
+      final live=ref.watch(shopProvider);
+      if(!identical(live,s) || !s.valid(g) || !s.own) return const SizedBox.shrink();
+      final orders=ref.watch(merchantOrdersProvider).where((o)=>
+        (o['status']=='delivered'||o['status']=='returned') && o['id']!=null).toList();
+      final failed=ref.watch(merchantOrdersFailureProvider)!=null;
+      return SafeArea(child:ConstrainedBox(constraints:BoxConstraints(maxHeight:MediaQuery.sizeOf(ctx).height*.76),
+        child:ListView(shrinkWrap:true,padding:const EdgeInsets.fromLTRB(18,0,18,20),children:[
+          heading('استلام من وصال'),
+          const Text('اختر من الطلبات المحمّلة لمراجعة الحبات قبل التأكيد. قد تشمل القائمة طلبات سبق استلامها.'),
+          const SizedBox(height:12),
+          if(failed || orders.isEmpty) _empty(ctx,Icons.local_shipping_outlined,
+            failed?'تعذّر تحميل الطلبات':'لا توجد طلبات مسلّمة ظاهرة',
+            'راجع سجل طلبات وصال وتأكد من اكتمال التسليم والاتصال.'),
+          if(!failed) for(final o in orders)
+            tile(ctx,'طلب رقم ${o["order_number"]??o["id"]}',
+              o['status']=='returned'?'مطابقة المرتجع':'مراجعة الاستلام',Icons.receipt_long_outlined,
+              tap:s.busy?null:() async {
+                final id=o['id'].toString();
+                Navigator.pop(sheet);
+                try {
+                  final items=await OrdersService.getOrderItems(id,source:Source.server);
+                  if(!c.mounted || !s.valid(g) || !s.own) return;
+                  if(items.isEmpty){toast(c,'تعذر قراءة بنود الطلب');return;}
+                  final details=items.map((i){
+                    final count=val(i['quantity'])-val(i['returned_quantity']);
+                    final size=val(i['unit_qty']??i['carton_capacity']??1);
+                    return "${i['product_name']}\n$count × $size = ${count*size} حبة";
+                  }).join('\n\n');
+                  if(await confirm(c,'صافي طلب ${o["order_number"]??id}',
+                    '$details\n\nهذه كميات الفاتورة بعد المرتجعات. يطبّق الخادم الفرق فقط عن أي استلام سابق. راجع الأصناف بلا سعر بعد الاستلام.',
+                    action:'تأكيد المطابقة') && c.mounted && s.valid(g) && s.own && !s.busy) {
+                    await commit(c,s,'receive',{'order':id});
+                  }
+                }catch(_){if(c.mounted) toast(c,'تعذر إكمال المراجعة. تحقق من سجل المتجر والاتصال.');}
+              })
+        ])));
+    }));
+}
+
 List<Widget> stockTools(BuildContext c, Shop s, Widget search, String filter,
         ValueChanged<String> change) =>
     [
       if (s.own) ...[
+        _summary(c,Icons.inventory_2_outlined,'رصيد المتجر',
+          'قيمة المخزون بالتكلفة • ${money(s.catalog.fold<int>(0,(a,i)=>a+val(i["value"])))} ر.ي',
+          stats:[('صنف','${s.catalog.length}'),('عند الحد','${s.low.length}'),
+            ('بلا سعر','${s.catalog.where((i)=>val(i["price"])<=0).length}')]),
         _ExpirySummary(s, change),
-        action(
-            'إضافة صنف من مورد آخر', Icons.add_rounded, () => editStock(c, s)),
-        action(
-            'مراجعة طلب النواقص من وصال',
-            Icons.shopping_bag_outlined,
-            s.low.any((i) => i['product'] != null)
-                ? () => refill(c, s.low)
-                : null),
-        const Text(
-            'أضف وارد وصال من تفاصيل الطلب المسلّم. راجع العبوات والأسعار قبل تأكيد الشراء.'),
-        const SizedBox(height: 12)
+        _links(c,[
+          ('استلام وصال',Icons.move_to_inbox_outlined,()=>_inbound(c,s)),
+          ('مورد آخر',Icons.add_rounded,()=>editStock(c,s)),
+          ('النواقص',Icons.playlist_add_check_rounded,()=>go(c,'needs')),
+          ('أسعار الجملة',Icons.price_change_outlined,()=>go(c,'prices')),
+        ])
       ],
       search,
-      Wrap(spacing: 7, children: [
-        for (final k in ['الكل', 'منخفض', 'بلا سعر', if(s.own) ...['الصلاحية','بطيء','بخسارة']])
-          ChoiceChip(
-              label: Text(k),
-              selected: filter == k,
-              onSelected: (_) => change(k))
-      ]),
+      _filters(['الكل','منخفض','بلا سعر',if(s.own)...['الصلاحية','بطيء','بخسارة']],filter,change),
       heading('المخزون • ${s.catalog.length} صنف')
     ];
 Widget stockTile(BuildContext c, Shop s, RowData v) {
@@ -206,8 +244,44 @@ class ReceiveButton extends ConsumerWidget {
   }
 }
 
+Future<void> _shareSettings(BuildContext c,Shop s) async {
+  final g=s.generation;
+  String area=(s.data['area']??'').toString().trim();
+  bool enabled=area.isNotEmpty;
+  String? error;
+  final result=await showModalBottomSheet<String>(context:c,showDragHandle:true,
+    useSafeArea:true,isScrollControlled:true,builder:(ctx)=>StatefulBuilder(builder:(ctx,update)=>
+      SafeArea(child:SingleChildScrollView(padding:EdgeInsets.fromLTRB(20,0,20,20+MediaQuery.viewInsetsOf(ctx).bottom),
+        child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+          heading('مشاركة النواقص مع وصال'),
+          SwitchListTile.adaptive(contentPadding:EdgeInsets.zero,title:Text(enabled?'المشاركة مفعّلة':'المشاركة متوقفة'),
+            subtitle:const Text('اختيارية لكل متجر'),value:enabled,onChanged:(v)=>update((){enabled=v;error=null;})),
+          const Text('تُجمع أسماء الأصناف المطلوبة وعدد الطلبات الجديدة شهريًا حسب المديرية. لا تُشارك أسماء الزبائن أو المتجر. الإيقاف يوقف الإرسال القادم ويُبقي الإجماليات السابقة.'),
+          const SizedBox(height:16),
+          if(enabled) TextFormField(initialValue:area,maxLength:36,decoration:InputDecoration(
+            labelText:'المديرية',hintText:'مثلاً معين',errorText:error,border:const OutlineInputBorder()),
+            onChanged:(v)=>area=v.trim()),
+          action('حفظ الإعداد',Icons.check_rounded,(){
+            if(enabled && (area.isEmpty || !RegExp(r'^[\u0621-\u064a ]+$').hasMatch(area))){
+              update(()=>error='أدخل اسم المديرية بالعربية');return;
+            }
+            Navigator.pop(ctx,enabled?area:'');
+          }),
+          TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('إلغاء'))
+        ])))));
+  if(result!=null && c.mounted && s.own && s.valid(g) && result!=(s.data['area']??'')){
+    await commit(c,s,'area',{'area':result});
+  }
+}
+
 List<Widget> needView(BuildContext c, Shop s) => [
-      if (s.own) _Replenish(s, key: ValueKey(s.scope)),
+      _summary(c,Icons.playlist_add_check_rounded,'احتياجات المتجر',
+        'تابع انخفاض الرصيد وطلبات الزبائن في مكان واحد.',
+        stats:[('عند الحد','${s.low.length}'),('أصناف مطلوبة','${s.needs.length}'),
+          ('مرات الطلب','${s.needs.fold<int>(0,(n,i)=>n+val(i["hits"]))}')]),
+      _links(c,[('المخزون',Icons.inventory_2_outlined,()=>go(c,'stock')),
+        if(s.own) ('أسعار الجملة',Icons.price_change_outlined,()=>go(c,'prices'))]),
+
       action(
           'طلبه زبون',
           Icons.playlist_add_rounded,
@@ -227,18 +301,11 @@ List<Widget> needView(BuildContext c, Shop s) => [
             s.data['area'] == ''
                 ? 'متوقفة • اختيارية'
                 : 'مفعّلة في ${s.data['area']}',
-            Icons.analytics_outlined, tap: () async {
-          final v = await ask(
-              c, 'المشاركة مع إدارة وصال', ['المديرية • اتركها فارغة للإيقاف'],
-              initial: [s.data['area'] ?? ''],
-              optional: {0},
-              help:
-                  'عند التفعيل تُجمع أسماء المنتجات المطلوبة لاحقًا وعددها شهريًا حسب المديرية دون اسم متجرك أو بيانات الزبائن. الإيقاف لا يمحو الإجماليات السابقة.');
-          if (v != null && c.mounted)
-            await commit(c, s, 'area', {'area': v.first});
-        }),
+            Icons.analytics_outlined,tap:s.busy?null:()=>_shareSettings(c,s)),
+      if (s.own) _Replenish(s, key: ValueKey(s.scope)),
       heading('الأكثر طلبًا'),
-      if (s.needs.isEmpty) const Text('لا توجد طلبات مسجّلة حتى الآن.'),
+      if(s.needs.isEmpty) _empty(c,Icons.shopping_basket_outlined,'لا توجد طلبات زبائن مفتوحة',
+          'سجّل اسم الصنف المطلوب وحجمه هنا أو من بحث الكاشير عند عدم توفره.'),
       for (final i in s.needs)
         tile(
             c,
@@ -278,7 +345,7 @@ List<Widget> needView(BuildContext c, Shop s) => [
       if (s.data['moreNeeds'] == true)
         TextButton(
             onPressed: () => s.more('needs'), child: const Text('عرض المزيد')),
-      const Text(
+      if(s.needs.isNotEmpty) const Text(
           'اضغط على اسم الصنف لإضافة طلب آخر. العداد يسجّل مرات الطلب حتى توفير الصنف.')
     ];
 
@@ -407,6 +474,8 @@ class _PriceBoardState extends State<PriceBoard> {
   @override
   Widget build(BuildContext c) {
     final cards = <Widget>[];
+    int down=0, up=0, reached=0;
+    final linked=s.catalog.where((i)=>i['product']!=null).length;
     if (s.own)
       for (final i in s.catalog.where((i) => i['product'] != null)) {
         final p = quotes[i['product']], vid = i['variant'];
@@ -425,6 +494,9 @@ class _PriceBoardState extends State<PriceBoard> {
         final price = (u.price * 100).round(),
             diff = price - val(i['purchasePack']);
         final target = val(i['target']) > 0 && price <= val(i['target']);
+        if(diff<0) down++;
+        if(diff>0) up++;
+        if(target) reached++;
         if ((filter == 'انخفض' && diff >= 0) ||
             (filter == 'ارتفع' && diff <= 0) ||
             (filter == 'بلغ الهدف' && !target)) continue;
@@ -450,8 +522,15 @@ class _PriceBoardState extends State<PriceBoard> {
                         ? Icons.trending_down
                         : Icons.trending_up,
             color: diff > 0 ? gold : null,
-            trailing: IconButton(tooltip:'تاريخ السعر',icon:const Icon(Icons.show_chart_rounded),
-                onPressed:()=>trend(c,i)),
+            trailing: PopupMenuButton<String>(tooltip:'خيارات السعر',
+              onSelected:(choice){
+                if(choice=='trend'){trend(c,i);return;}
+                if(s.own && !s.busy) editStock(c,s,item:i,proposedPrice:choice=='apply'?suggested:null);
+              },itemBuilder:(_)=>const [
+                PopupMenuItem(value:'trend',child:Text('تاريخ السعر')),
+                PopupMenuItem(value:'apply',child:Text('مراجعة المقترح للكاشير')),
+                PopupMenuItem(value:'target',child:Text('تعديل تنبيه الشراء'))
+              ]),
             tap: () => showModalBottomSheet(
                 context: c,
                 isScrollControlled: true,
@@ -471,28 +550,40 @@ class _PriceBoardState extends State<PriceBoard> {
                     padding: const EdgeInsets.all(16),
                     physics: const AlwaysScrollableScrollPhysics(),
                     children: [
-                      pane(
-                          c,
-                          const Text(
-                              'أسعار وصال الحالية مقابل آخر عبوة استلمتها. حدّد سعر التنبيه من المخزون، وراجع الهدف عند تحديث هذه الصفحة.')),
-                      Text('هامش البيع المقترح • $margin٪'),
-                      Slider(min:5,max:50,divisions:9,value:margin.toDouble(),label:'$margin٪',
-                        onChanged:(v)=>setState(()=>margin=v.round())),
-                      Wrap(spacing: 5, children: [
-                        for (final k in ['الكل', 'انخفض', 'ارتفع', 'بلغ الهدف'])
-                          ChoiceChip(
-                              label: Text(k),
-                              selected: filter == k,
-                              onSelected: (_) => setState(() => filter = k))
+                      _summary(c,Icons.price_change_outlined,'أسعار وصال','العبوات المرتبطة • $linked   |   مقارنة بآخر استلام',
+                        stats:loading||error!=null||linked==0?const []:[('انخفض','$down'),('ارتفع','$up'),('بلغ الهدف','$reached')]),
+                      _links(c,[
+                        ('المخزون',Icons.inventory_2_outlined,()=>go(c,'stock')),
+                        ('التموين',Icons.shopping_bag_outlined,()=>go(c,'needs')),
+                        if(linked>0) ('استلام وصال',Icons.move_to_inbox_outlined,() async {
+                          await _inbound(c,s);
+                          if(mounted) await load();
+                        })
                       ]),
+                      if(linked>0)...[
+                      pane(c,Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+                        line(c,'هامش البيع المقترح','$margin٪'),
+                        Slider(min:5,max:50,divisions:9,value:margin.toDouble(),label:'$margin٪',
+                          onChanged:(v)=>setState(()=>margin=v.round())),
+                        Text('نسبة الربح من سعر البيع. تحريك المؤشر لا يغيّر أسعار الكاشير.',style:TextStyle(color:c.textSecondary,fontSize:12))
+                      ])),
+                      _filters(['الكل','انخفض','ارتفع','بلغ الهدف'],filter,(v)=>setState(()=>filter=v)),
+                      ],
                       const SizedBox(height: 12),
                       if (loading)
                         const LinearProgressIndicator()
+                      else if (linked==0)
+                        _empty(c,Icons.move_to_inbox_outlined,'ابدأ باستلام طلب وصال',
+                          'نقارن سعر العبوة نفسها بعد استلامها. أصناف الموردين الآخرين لا تدخل في المقارنة.',
+                          label:'مراجعة الطلبات المسلّمة',tap:() async {
+                            await _inbound(c,s);
+                            if(mounted) await load();
+                          })
                       else if (error != null)
-                        Text(error!)
+                        _empty(c,Icons.cloud_off_rounded,'تعذر تحديث الأسعار',error!,label:'إعادة المحاولة',tap:load)
                       else if (cards.isEmpty)
-                        const Text(
-                            'لا توجد عبوات مطابقة. استلم فاتورة من تفاصيل الطلب أولًا.')
+                        _empty(c,Icons.filter_list_rounded,'لا توجد عبوات ضمن هذا الفلتر',
+                          'يمكنك تعديل هدف سعر الشراء من المخزون.',label:'عرض كل الأسعار',tap:()=>setState(()=>filter='الكل'))
                       else
                         ...cards
                     ]))));

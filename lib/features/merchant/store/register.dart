@@ -102,7 +102,17 @@ class _RegisterState extends State<Register> {
       }
       return;
     }
-    if (left<=0) { toast(context,'لا توجد كمية إضافية متاحة'); return; }
+    if (left<=0) {
+      if(s.available(item)==0 && !s.offline && s.queue.isEmpty){
+        if(await confirm(context,'نفد الصنف','هل سجّل زبون طلبًا على ${item["name"]}؟',action:'إضافة للنواقص') &&
+            mounted && s.valid(g)){
+          await commit(context,s,'need',{'title':item['name']});
+        }
+      } else {
+        toast(context,'لا توجد كمية إضافية متاحة');
+      }
+      return;
+    }
     if (packs>0 && per==1) { toast(context,'سعة الكرتون غير محددة'); return; }
     final cost=averageCost(item);
     final qty=await showDialog<int>(context:context,builder:(ctx) {
@@ -354,12 +364,10 @@ class _RegisterState extends State<Register> {
           appBar: AppBar(title: const Text('الكاشير')),
           body: ListView(padding: const EdgeInsets.all(20), children: [
             ...notices(c, s),
-            const SizedBox(height: 45),
-            const Icon(Icons.point_of_sale_rounded, size: 62, color: mint),
-            heading('ابدأ ورديتك'),
-            const Text(
-                'أدخل النقد الموجود في الصندوق قبل أول عملية بيع لتتمكّن من مطابقته عند الإغلاق.'),
-            const SizedBox(height: 16),
+            _summary(c,Icons.point_of_sale_rounded,'قبل أول عملية بيع',
+                'أدخل رصيد الدرج الافتتاحي لمطابقته مع النقد الفعلي عند إغلاق الوردية.'),
+            _links(c,[('الورديات',Icons.schedule_rounded,()=>go(c,'team')),
+              ('المخزون',Icons.inventory_2_outlined,()=>go(c,'stock'))]),
             action('فتح الوردية', Icons.lock_open_rounded,
                 s.busy || s.data.isEmpty ? null : () => openShift(c, s))
           ]));
@@ -382,6 +390,9 @@ class _RegisterState extends State<Register> {
     final list = [...selected, ...found];
     final total =
         selected.fold<int>(0, (n, i) => n + val(i['price']) * basket[i['id']]!);
+    final missing=key.isNotEmpty && found.isEmpty && !selected.any((i)=>
+        ArabicNormalizer.normalize(i['name']).contains(key) || i['barcode']==digits(query));
+    final units=basket.values.fold<int>(0,(a,b)=>a+b);
     final disabled = total <= 0 || saving || s.busy;
     return PopScope(
         canPop: basket.isEmpty && !saving,
@@ -420,20 +431,46 @@ class _RegisterState extends State<Register> {
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                               ...notices(c, s),
+                              if(basket.isEmpty && key.isEmpty)...[
+                                _summary(c,Icons.point_of_sale_rounded,'الوردية مفتوحة',
+                                  '${s.roles["name"]??""} • ${val(s.shift["count"])} فاتورة في هذه الوردية'),
+                                action('مسح باركود للبيع',Icons.qr_code_scanner_rounded,saving?null:barcode),
+                                _links(c,[
+                                  ('المخزون',Icons.inventory_2_outlined,()=>go(c,'stock')),
+                                  ('النواقص',Icons.playlist_add_check_rounded,()=>go(c,'needs')),
+                                  if(s.own && all.isEmpty) ('استلام وصال',Icons.move_to_inbox_outlined,()=>_inbound(c,s))
+                                ])
+                              ],
                               if (s.drafts.isNotEmpty)
                                 tile(c, 'المعلّقة • ${s.drafts.length}', 'استكمال فاتورة أو تبديلها',
                                     Icons.pending_actions, tap: saving ? null : restore),
                               TextField(
                                   controller: search,
                                   onChanged: (t) => setState(() => query = t),
-                                  decoration: const InputDecoration(
+                                  decoration: InputDecoration(
                                       hintText: 'اسم الصنف أو الباركود',
-                                      prefixIcon: Icon(Icons.search_rounded))),
-                              heading(list.isEmpty
-                                  ? 'لا توجد أصناف مطابقة'
-                                  : selected.isEmpty
-                                      ? 'اختر أصناف البيع'
-                                      : 'الفاتورة • ${selected.length} أصناف')
+                                      suffixIcon:query.isEmpty?null:IconButton(tooltip:'مسح البحث',
+                                        onPressed:()=>setState((){search.clear();query='';}),icon:const Icon(Icons.close)),
+                                      prefixIcon: const Icon(Icons.search_rounded))),
+                              const SizedBox(height:12),
+                              if(missing)
+                                _empty(c,Icons.search_off_rounded,'لم نجد الصنف',
+                                  'تأكد من الاسم أو سجّل طلب الزبون ضمن النواقص.',
+                                  label:'تسجيل طلب زبون',tap:s.busy||saving?null:() async {
+                                    final g=s.generation;
+                                    final value=await ask(c,'إضافة إلى النواقص',['اسم الصنف وحجمه'],
+                                      initial:[RegExp(r'^\d+$').hasMatch(digits(query))?'':query.trim()],
+                                      help:'اكتب اسم المنتج فقط، دون أي بيانات للزبون.',action:'تسجيل الطلب');
+                                    if(value==null || !mounted || !s.valid(g)) return;
+                                    if(await commit(context,s,'need',{'title':value.first}) && mounted){
+                                      setState((){search.clear();query='';});
+                                    }
+                                  })
+                              else if(all.isEmpty)
+                                _empty(c,Icons.inventory_2_outlined,'أضف أول صنف للبيع',
+                                  s.own?'استلم طلبًا من وصال أو أضف بضاعة المورد وحدد سعر البيع.':'اطلب من المالك إضافة الأصناف.',
+                                  label:s.own?'إضافة صنف من مورد':null,tap:s.own?()=>editStock(c,s):null),
+                              if(list.isNotEmpty) heading(selected.isEmpty?'اختر أصناف البيع':'الفاتورة • ${selected.length} أصناف')
                             ]);
                       final i = list[index - 1], qty = basket[i['id']] ?? 0;
                       return Column(
@@ -473,12 +510,14 @@ class _RegisterState extends State<Register> {
                                           ]))
                           ]);
                     })),
-            bottomNavigationBar: SafeArea(
+            bottomNavigationBar: basket.isEmpty?null:SafeArea(
                 child: Container(
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 2),
                     color: c.bgCard,
                     child: Column(mainAxisSize: MainAxisSize.min, children: [
-                      line(c, 'الإجمالي', '${money(total)} ر.ي'),
+                      line(c,'الإجمالي • $units وحدة', '${money(total)} ر.ي',accent:c.isDark?mint:pine),
+                      if(s.offline || s.queue.isNotEmpty)
+                        const Text('تنتظر المبيعات تأكيد الخادم بعد المزامنة.',style:TextStyle(fontSize:12)),
                       if (s.roles['credit'] == true && val(s.data['deskVersion']) >= 2)
                         TextButton.icon(onPressed: disabled || s.offline || s.queue.isNotEmpty
                             ? null : () => checkout(selected, total, true, split: true),

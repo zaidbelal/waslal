@@ -419,5 +419,53 @@ module.exports=function shopModule({db,contentId}) {
        ...(customer?{customer:a.customer,balance:Math.round(customer.get("current_balance")*100)}:{})}};
    }catch(_){return result;}
  });
- return {merchantDesk};
+ // Only vocabulary IDs can cross this boundary. Never proxy user prompts or shop data.
+ const vocabulary="ليش ليه لماذا كيف ايش وش اريد اشتي ابغي عايز اعرف ودي افهم اي ماهو ما هي عندي معي في من اكثر اقل احسن اعلي اكبر افضل زاد زادت نزل قلت تراجع تراجعت نزلت ضعيف ضعيفه قليل قليله نقص نقصت قل ارتفع ارتفعت مقارنه قارن امس اليوم الاسبوع اسبوع الشهر شهر اسبوعي شهري البارح قبل السابق الماضي هذا وطيب طيب خلال اخر هذي حاليا لازم اعمل اسوي تنصحني نصيحه اقترح حلل تحليل ملخص خطه حسن ارفع ازيد ازود اقلل اخفض ابيع انظم اتجنب احافظ اوفر احسب كم اجمالي صافي ربح ربحي ارباح ارباحي ربحت ربحنا خساره خسرت اخسر مكسب مكاسبي دخل دخلي هامش راس مال سيوله فلوس مبيعات مبيعاتي بيع بعت بعنا بياعه مصاريف مصاريفي مصروفات تكلفه تكاليف تكاليفي سعر اسعار تسعير سعره خصم عروض جرده مخزون مخزوني مخزن بضاعه بضاعتي منتجات منتج اصناف صنف ناقص ناقصه نواقص خلص بيخلص يخلص نفاد قرب اوشك اوشكت ينفد قربت انتهت صلاحيه صلاحيتها تنتهي ينتهي انتهاء تاريخ راكد راكده بطيء بطيئه تتحرك تمشي ماشيه تنباع ماتباع طلب اطلب اعيد اشتري تموين تموينه توريد اعاده احتاج احتياجات كميه كميات تلف تالف جرد متوفر متبقي باقي متجري متجر بقاله بقالتي محل محلي تجاره زباين زبائن عملاء عميل زبون ديون ديوني دين مديون مديونيه دفتر دفتري عليه عليهم مستحق استحق متاخر متاخره تاخر يسدد سدد سداد تحصيل احصل اجل رصيد حسابات نقد نقدي كاش درج صندوق عجز فرق زياده ورديه ورديتي شفت دوامي كاشير اغلاق اغلق افتح فواتير فاتوره حركه نشاط الاكثر مبيعا ينباع شغال سريع رواجا رواج".split(" ");
+ const topics=["profit","stock","slow","expiry","low","debt","shift","best","pricing","general"];
+ const key=require("firebase-functions/params").defineSecret("GEMINI_API_KEY");
+ const zazaAssist=onCall({region:"us-central1",secrets:[key],timeoutSeconds:30,maxInstances:3},async req=>{
+   if(!req.auth)err("سجل الدخول","unauthenticated");
+   const uid=id(req.auth.uid),a=req.data||{};
+   valid(a.owner===uid && a.version===1 && Array.isArray(a.words) && a.words.length>0 &&
+     a.words.length<=40 && a.words.every(n=>Number.isInteger(n)&&n>=0&&n<vocabulary.length));
+   const topic=topics.includes(a.previous)?a.previous:"general";
+   const rate=store(uid).collection("assistant_limits").doc("usage");
+   await db.runTransaction(async tx=>{
+     await authorize(r=>tx.get(r),uid,uid);
+     const old=(await tx.get(rate)).data()||{},now=Date.now(),today=day(now);
+     const used=old.day===today?old.used:0;
+     if(used>=30||now-(old.at||0)<5000)err("انتظر أو استخدم الأوامر المحلية","resource-exhausted");
+     tx.set(rate,{day:today,at:now,used:used+1});
+   });
+   const prompt=[
+     "You classify Arabic grocery shop questions. Words are filtered and may be incomplete.",
+     "First line ONLY one label: profit (sales, costs, profits), stock (inventory valuation), slow (stagnant items), expiry, low (reorder), debt (collections), shift (cash drawer), best (bestsellers), pricing, general.",
+     "Second line: one useful short practical Arabic suggestion relevant to this question. No figures, links, questions or claims about actual data. Never claim to have performed an action. No markdown.",
+     "Previous subject: "+topic+". Keywords: "+a.words.map(n=>vocabulary[n]).join(" ")
+   ].join("\n");
+   let response;
+   try{
+     response=await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemma-4-31b-it:generateContent",{
+       method:"POST",redirect:"error",signal:AbortSignal.timeout(16000),
+       headers:{"Content-Type":"application/json","x-goog-api-key":key.value()},
+       body:JSON.stringify({contents:[{role:"user",parts:[{text:prompt}]}],
+         generationConfig:{temperature:0.15,maxOutputTokens:512}})
+     });
+   }catch{err("اتصال المزود غير متاح","unavailable");}
+   if(!response.ok){
+     if(response.status===429)err("نفدت حصة المزود مؤقتًا","resource-exhausted");
+     if(response.status===404)err("النموذج غير متاح لهذا المشروع","failed-precondition");
+     if([400,401,403].includes(response.status))err("راجع مفتاح الخدمة وصلاحية النموذج","failed-precondition");
+     err("الخدمة غير متاحة","unavailable");
+   }
+   const data=await response.json().catch(()=>null);
+   const answer=data?.candidates?.[0]?.content?.parts?.filter(p=>!p.thought).map(p=>p.text||"").join("").trim()||"";
+   const [label,...lines]=answer.split(/\r?\n/);
+   const intent=label.trim().toLowerCase().replace(/[^a-z]/g,"");
+   if(!topics.includes(intent))err("تعذّر تفسير الإجابة","unavailable");
+   const suggestion=lines.join(" ").trim();
+   const tip=/^[ء-يً-ْ ٱ،؛؟.!"«»-]{8,300}$/u.test(suggestion)?suggestion:"";
+   return {intent,tip};
+ });
+ return {merchantDesk,zazaAssist};
 };

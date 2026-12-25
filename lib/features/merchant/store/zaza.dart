@@ -84,7 +84,122 @@ class _ZazaState extends ConsumerState<ZazaPanel> with WidgetsBindingObserver {
   final focus = FocusNode();
   bool speaking = true, economy = true, listening = false, thinking = false;
   int session = 0;
-  String answer = 'أقدر أجهّز سلّتك أو أراجع حركة متجرك.', heard = '', route = '';
+  String answer = 'لأوامر المتجر استخدم السهم. للمالك، اكتب سؤالًا واضغط النجوم لتحليله عبر Google.', heard = '', route = '';
+  String previousTopic = 'general';
+  static const _vocabulary='ليش ليه لماذا كيف ايش وش اريد اشتي ابغي عايز اعرف ودي افهم اي ماهو ما هي عندي معي في من اكثر اقل احسن اعلي اكبر افضل زاد زادت نزل قلت تراجع تراجعت نزلت ضعيف ضعيفه قليل قليله نقص نقصت قل ارتفع ارتفعت مقارنه قارن امس اليوم الاسبوع اسبوع الشهر شهر اسبوعي شهري البارح قبل السابق الماضي هذا وطيب طيب خلال اخر هذي حاليا لازم اعمل اسوي تنصحني نصيحه اقترح حلل تحليل ملخص خطه حسن ارفع ازيد ازود اقلل اخفض ابيع انظم اتجنب احافظ اوفر احسب كم اجمالي صافي ربح ربحي ارباح ارباحي ربحت ربحنا خساره خسرت اخسر مكسب مكاسبي دخل دخلي هامش راس مال سيوله فلوس مبيعات مبيعاتي بيع بعت بعنا بياعه مصاريف مصاريفي مصروفات تكلفه تكاليف تكاليفي سعر اسعار تسعير سعره خصم عروض جرده مخزون مخزوني مخزن بضاعه بضاعتي منتجات منتج اصناف صنف ناقص ناقصه نواقص خلص بيخلص يخلص نفاد قرب اوشك اوشكت ينفد قربت انتهت صلاحيه صلاحيتها تنتهي ينتهي انتهاء تاريخ راكد راكده بطيء بطيئه تتحرك تمشي ماشيه تنباع ماتباع طلب اطلب اعيد اشتري تموين تموينه توريد اعاده احتاج احتياجات كميه كميات تلف تالف جرد متوفر متبقي باقي متجري متجر بقاله بقالتي محل محلي تجاره زباين زبائن عملاء عميل زبون ديون ديوني دين مديون مديونيه دفتر دفتري عليه عليهم مستحق استحق متاخر متاخره تاخر يسدد سدد سداد تحصيل احصل اجل رصيد حسابات نقد نقدي كاش درج صندوق عجز فرق زياده ورديه ورديتي شفت دوامي كاشير اغلاق اغلق افتح فواتير فاتوره حركه نشاط الاكثر مبيعا ينباع شغال سريع رواجا رواج';
+
+  Future<void> analyzeQuestion() async {
+    if(!active || thinking || listening || !s.own) return;
+    final raw=input.text.trim().isEmpty ? heard : input.text.trim();
+    if(raw.isEmpty) {
+      editRequest('ليش قل ربحي هذا الأسبوع؟');
+      return;
+    }
+    if(s.offline || s.data.isEmpty || !s.ready) {
+      await say('حدّث بيانات المتجر للاتصال بالمساعد. يمكنك استخدام السهم للأوامر المحلية.',link:'sync');
+      return;
+    }
+    final words=_vocabulary.split(' ');
+    final ids=<int>[];
+    for(final word in _normal(raw).split(' ')) {
+      final variants=[word,_term(word),if(word.startsWith('و') && word.length>3) _term(word.substring(1))];
+      final id=variants.map((w)=>words.indexOf(w)).firstWhere((n)=>n>=0,orElse:()=>-1);
+      if(id>=0) ids.add(id);
+      if(ids.length==40) break;
+    }
+    if(ids.isEmpty) {
+      await say('اذكر موضوعًا مثل المخزون أو الربح أو الديون. لم أرسل شيئًا.');
+      return;
+    }
+    final generation=s.generation;
+    focus.unfocus();
+    final ok=await confirm(context,'تحليل ذكي عبر Google',
+      'ستُرسل الكلمات التالية وموضوع التحليل السابق فقط، دون سجلات المتجر. راجعها قبل المتابعة. قد تستخدم Google المدخلات لتحسين خدماتها.\n\n${ids.map((n)=>words[n]).join(" ")}',
+      action:'تحليل');
+    if(!ok || !active || !s.own || !s.valid(generation)) return;
+    setState((){
+      clearRequest();
+      stockOptions=[];
+      focusItem=null;
+      heard=raw;
+      route='';
+      thinking=true;
+    });
+    input.clear();
+    try {
+      final result=await FirebaseFunctions.instanceFor(region:'us-central1')
+          .httpsCallable('zazaAssist',options:HttpsCallableOptions(timeout:const Duration(seconds:28)))
+          .call({'owner':s.uid,'version':1,'words':ids,'previous':previousTopic});
+      if(!active || !s.valid(generation) || !s.own) return;
+      final reply=obj(result.data);
+      final topic=reply['intent'] as String;
+      final tip=reply['tip'] as String;
+      final q=_normal(raw);
+      final days=q.contains('شهر')?30:q.contains('اسبوع')?7:1;
+      final skip=days==1 && (q.contains('امس')||q.contains('البارح'))?1:0;
+      String link='stock', body='';
+      switch(topic) {
+        case 'profit':
+          link='reports';
+          int total(String key,[int offset=0])=>sumDays(s,key,days,skip:skip+offset);
+          final diff=total('net')-total('net',days);
+          body='حتى ${iso(DateTime.parse(s.today).subtract(Duration(days:skip)))} • $days يوم\n'
+              'المبيعات ${money(total("sales"))} • التكلفة ${money(total("cost"))} • المصاريف ${money(total("expense"))}\n'
+              'الصافي ${money(total("net"))} ر.ي • الفرق عن الفترة السابقة ${money(diff)} ر.ي\n'
+              'تغيّر المبيعات ${money(total("sales")-total("sales",days))} • تغيّر التكلفة ${money(total("cost")-total("cost",days))} • تغيّر المصاريف ${money(total("expense")-total("expense",days))}';
+          break;
+        case 'shift':
+          link='team';
+          final sh=s.shift;
+          body=s.opened?'نقدي ${money(sh["cash"])} • آجل ${money(sh["credit"])} • مصاريف ${money(sh["expense"])}\n'
+            'المتوقع في الدرج ${money(val(sh["opening"])+val(sh["cash"])-val(sh["expense"]))} ر.ي':'لا توجد وردية مفتوحة.';
+          break;
+        case 'debt':
+          link='ledger';
+          final due=s.due.toList()..sort((a,b)=>val(b['balance']).compareTo(val(a['balance'])));
+          body='حسابات حان سدادها ضمن البيانات المحمّلة • ${due.length}\n'
+            '${due.take(4).map((p)=>"${p['name']} • ${money(p['balance'])} ر.ي").join("\n")}';
+          break;
+        case 'best':
+          link='reports';
+          final best=rows(s.data['best']);
+          body=best.isEmpty?'لا توجد مبيعات محمّلة لليوم.':'الأكثر بيعًا اليوم بالوحدة\n${best.map((v)=>"${v['name']} • ${v['units']}").join("\n")}';
+          break;
+        case 'low':
+        case 'slow':
+        case 'expiry':
+        case 'pricing':
+          final list=topic=='low'?s.low:filteredStock(s,'',topic=='slow'?'بطيء':topic=='expiry'?'الصلاحية':'بخسارة');
+          final title=const {'low':'عند حد إعادة الطلب','slow':'بلا بيع منذ 30 يومًا أو أكثر','expiry':'منتهية أو تنتهي خلال 30 يومًا','pricing':'بسعر أقل من متوسط التكلفة'}[topic];
+          if(topic=='low') link='needs';
+          body='$title • ${list.length}\n${list.take(5).map((i)=>"${i['name']} • ${packBalance(i,s.available(i))}").join("\n")}';
+          break;
+        case 'stock':
+          body='قيمة المخزون بالتكلفة ${money(s.catalog.fold<int>(0,(n,i)=>n+val(i["value"])))} ر.ي';
+          break;
+        default:
+          link='';
+          body='اطلب تحليل الأرباح أو النواقص أو الوردية. للأوامر استخدم سهم الإرسال.';
+      }
+      previousTopic=topic;
+      if(s.queue.isNotEmpty || s.today!=dayNow() || s.offline) body+='\nحسب آخر مزامنة، قد تتغير الأرقام.';
+      if(tip.isNotEmpty) body+='\n\nاقتراح عام من Gemma\n$tip';
+      await say(body,link:link,private:true);
+    } on FirebaseFunctionsException catch(e) {
+      final reason=const {'not-found':'لم تُنشر وظيفة التحليل بعد','resource-exhausted':'بلغت حد الطلبات، حاول لاحقًا',
+        'failed-precondition':'راجع إعداد المفتاح وتوفر النموذج','permission-denied':'راجع صلاحية حساب التاجر',
+        'unauthenticated':'سجّل الدخول مجددًا'}[e.code]??'تعذّر الاتصال بخدمة التحليل';
+      if(active) await say('$reason. استخدم السهم للأوامر المحلية.');
+    } catch(_) {
+      if(active) await say('تعذّر عرض التحليل. يمكنك الاستمرار بالأوامر المحلية.');
+    } finally {
+      if(mounted) {
+        setState(()=>thinking=false);
+        if(scroll.hasClients) scroll.jumpTo(0);
+      }
+    }
+  }
+
   String lastKey = '', lastTopic = '';
   String? focusItem;
   List<String> stockOptions = [];
@@ -396,6 +511,8 @@ class _ZazaState extends ConsumerState<ZazaPanel> with WidgetsBindingObserver {
               label: Text(economy ? 'توفير البيانات • صوت محلي' : 'صوت الجهاز • قد يستخدم الإنترنت')),
           Padding(padding: const EdgeInsets.fromLTRB(14, 2, 14, 12),
             child: Row(children: [
+              if(s.own) IconButton(tooltip:'تحليل ذكي عبر Google',icon:const Icon(Icons.auto_awesome_rounded,color:mint),
+                onPressed:locked?null:analyzeQuestion),
               Expanded(child: TextField(controller: input, focusNode: focus, maxLength: 240,
                 enabled: !locked, onSubmitted: (v) => submit(v), textInputAction: TextInputAction.send,
                 decoration: InputDecoration(hintText: 'اكتب طلبك', counterText: '', filled: true,
