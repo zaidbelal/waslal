@@ -19,7 +19,6 @@ import '../products/services/products_service.dart';
 import '../products/widgets/product_details_sheet.dart';
 import '../widgets/search_results_view.dart';
 import 'privacy.dart';
-import 'package:flutter_tts/flutter_tts.dart';
 import 'package:speech_to_text/speech_to_text.dart' as speech;
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';

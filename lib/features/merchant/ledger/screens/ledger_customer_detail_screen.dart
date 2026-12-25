@@ -187,121 +187,17 @@ class _LedgerCustomerDetailScreenState
   }
 
   void _showEditCustomerDialog() {
-    final nameCtrl = TextEditingController(text: _customer.name);
-    final phoneCtrl = TextEditingController(text: _customer.phone);
-    final limitCtrl = TextEditingController(
-      text: _customer.creditLimit > 0
-          ? _customer.creditLimit.toStringAsFixed(0)
-          : '',
-    );
-    final notesCtrl = TextEditingController(text: _customer.notes);
-
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: ctx.bgCard,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Text('تعديل بيانات العميل',
-            style: TextStyle(fontFamily: 'Cairo', color: ctx.textPrimary)),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: nameCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'اسم العميل *',
-                  labelStyle: TextStyle(fontFamily: 'Cairo'),
-                ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: phoneCtrl,
-                keyboardType: TextInputType.phone,
-                decoration: const InputDecoration(
-                  labelText: 'رقم الهاتف',
-                  labelStyle: TextStyle(fontFamily: 'Cairo'),
-                ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: limitCtrl,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: 'سقف الدين المحدد (ريال)',
-                  labelStyle: TextStyle(fontFamily: 'Cairo'),
-                  hintText: 'اتركه فارغاً إذا كان السقف مفتوحاً',
-                ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: notesCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'ملاحظات إضافية',
-                  labelStyle: TextStyle(fontFamily: 'Cairo'),
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('إلغاء', style: TextStyle(fontFamily: 'Cairo')),
-          ),
-          ElevatedButton(
-            onPressed: () async {
-              final name = nameCtrl.text.trim();
-              if (name.isEmpty) return;
-              final limit = double.tryParse(
-                      ArabicNormalizer.normalizeDigits(limitCtrl.text)
-                          .trim()) ??
-                  0.0;
-              final phone = phoneCtrl.text.trim();
-              final notes = notesCtrl.text.trim();
-              Navigator.pop(ctx);
-
-              try {
-                await LedgerService.saveCustomer(
-                  customerId: _customer.id,
-                  name: name,
-                  phone: phone,
-                  creditLimit: limit,
-                  notes: notes,
-                );
-                if (mounted) {
-                  setState(() {
-                    _customer = _customer.copyWith(
-                      name: name,
-                      phone: phone,
-                      creditLimit: limit,
-                      notes: notes,
-                    );
-                  });
-                }
-              } catch (e) {
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text(
-                          'تعذر حفظ التعديلات حالياً، يرجى المحاولة مجدداً',
-                          style: TextStyle(fontFamily: 'Cairo')),
-                      backgroundColor: Colors.red,
-                    ),
-                  );
-                }
-              }
-            },
-            child: const Text('حفظ', style: TextStyle(fontFamily: 'Cairo')),
-          ),
-        ],
+      builder: (_) => _EditCustomerDialog(
+        customer: _customer,
+        hostContext: context,
+        onUpdated: (updated) {
+          if (!mounted) return;
+          setState(() => _customer = updated);
+        },
       ),
-    ).whenComplete(() {
-      nameCtrl.dispose();
-      phoneCtrl.dispose();
-      limitCtrl.dispose();
-      notesCtrl.dispose();
-    });
+    );
   }
 
   Future<void> _due({bool clear = false}) async {
@@ -997,6 +893,147 @@ class _LedgerCustomerDetailScreenState
           ],
         ),
       ),
+    );
+  }
+}
+
+class _EditCustomerDialog extends StatefulWidget {
+  final LedgerCustomer customer;
+  final BuildContext hostContext;
+  final ValueChanged<LedgerCustomer> onUpdated;
+
+  const _EditCustomerDialog({
+    required this.customer,
+    required this.hostContext,
+    required this.onUpdated,
+  });
+
+  @override
+  State<_EditCustomerDialog> createState() => _EditCustomerDialogState();
+}
+
+class _EditCustomerDialogState extends State<_EditCustomerDialog> {
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _phoneCtrl;
+  late final TextEditingController _limitCtrl;
+  late final TextEditingController _notesCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameCtrl = TextEditingController(text: widget.customer.name);
+    _phoneCtrl = TextEditingController(text: widget.customer.phone);
+    _limitCtrl = TextEditingController(
+      text: widget.customer.creditLimit > 0
+          ? widget.customer.creditLimit.toStringAsFixed(0)
+          : '',
+    );
+    _notesCtrl = TextEditingController(text: widget.customer.notes);
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _phoneCtrl.dispose();
+    _limitCtrl.dispose();
+    _notesCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: context.bgCard,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      title: Text('تعديل بيانات العميل',
+          style: TextStyle(fontFamily: 'Cairo', color: context.textPrimary)),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _nameCtrl,
+              decoration: const InputDecoration(
+                labelText: 'اسم العميل *',
+                labelStyle: TextStyle(fontFamily: 'Cairo'),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _phoneCtrl,
+              keyboardType: TextInputType.phone,
+              decoration: const InputDecoration(
+                labelText: 'رقم الهاتف',
+                labelStyle: TextStyle(fontFamily: 'Cairo'),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _limitCtrl,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'سقف الدين المحدد (ريال)',
+                labelStyle: TextStyle(fontFamily: 'Cairo'),
+                hintText: 'اتركه فارغاً إذا كان السقف مفتوحاً',
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _notesCtrl,
+              decoration: const InputDecoration(
+                labelText: 'ملاحظات إضافية',
+                labelStyle: TextStyle(fontFamily: 'Cairo'),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('إلغاء', style: TextStyle(fontFamily: 'Cairo')),
+        ),
+        ElevatedButton(
+          onPressed: () async {
+            final name = _nameCtrl.text.trim();
+            if (name.isEmpty) return;
+            final limit = double.tryParse(
+                    ArabicNormalizer.normalizeDigits(_limitCtrl.text).trim()) ??
+                0.0;
+            final phone = _phoneCtrl.text.trim();
+            final notes = _notesCtrl.text.trim();
+            Navigator.pop(context);
+
+            try {
+              await LedgerService.saveCustomer(
+                customerId: widget.customer.id,
+                name: name,
+                phone: phone,
+                creditLimit: limit,
+                notes: notes,
+              );
+              widget.onUpdated(widget.customer.copyWith(
+                name: name,
+                phone: phone,
+                creditLimit: limit,
+                notes: notes,
+              ));
+            } catch (e) {
+              if (widget.hostContext.mounted) {
+                ScaffoldMessenger.of(widget.hostContext).showSnackBar(
+                  const SnackBar(
+                    content: Text(
+                        'تعذر حفظ التعديلات حالياً، يرجى المحاولة مجدداً',
+                        style: TextStyle(fontFamily: 'Cairo')),
+                    backgroundColor: Colors.red,
+                  ),
+                );
+              }
+            }
+          },
+          child: const Text('حفظ', style: TextStyle(fontFamily: 'Cairo')),
+        ),
+      ],
     );
   }
 }

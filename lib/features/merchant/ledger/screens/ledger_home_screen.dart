@@ -72,161 +72,10 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen>
   }
 
   void _showAddCustomerDialog() {
-    final nameCtrl = TextEditingController();
-    final phoneCtrl = TextEditingController();
-    final limitCtrl = TextEditingController();
-    final notesCtrl = TextEditingController();
-    bool isSaving = false;
-
     showDialog(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          backgroundColor: context.bgCard,
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: Row(
-            children: [
-              const Icon(Icons.person_add_rounded, color: AppColors.primary),
-              const SizedBox(width: 8),
-              Text('إضافة عميل جديد للدفتر',
-                  style: TextStyle(
-                      fontFamily: 'Cairo',
-                      fontSize: 16,
-                      color: context.textPrimary)),
-            ],
-          ),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: nameCtrl,
-                  autofocus: true,
-                  decoration: InputDecoration(
-                    labelText: 'اسم العميل *',
-                    labelStyle: const TextStyle(fontFamily: 'Cairo'),
-                    prefixIcon: const Icon(Icons.person_outline_rounded),
-                    border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10)),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: phoneCtrl,
-                  keyboardType: TextInputType.phone,
-                  decoration: InputDecoration(
-                    labelText: 'رقم الهاتف (اختياري)',
-                    labelStyle: const TextStyle(fontFamily: 'Cairo'),
-                    hintText: 'مثال: 771234567',
-                    prefixIcon: const Icon(Icons.phone_outlined),
-                    border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10)),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: limitCtrl,
-                  keyboardType:
-                      const TextInputType.numberWithOptions(decimal: true),
-                  decoration: InputDecoration(
-                    labelText: 'سقف الدين المحدد (ريال)',
-                    labelStyle: const TextStyle(fontFamily: 'Cairo'),
-                    hintText: 'اتركه فارغاً إذا كان السقف مفتوحاً',
-                    prefixIcon: const Icon(Icons.security_rounded),
-                    border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10)),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: notesCtrl,
-                  decoration: InputDecoration(
-                    labelText: 'ملاحظات (اختياري)',
-                    labelStyle: const TextStyle(fontFamily: 'Cairo'),
-                    prefixIcon: const Icon(Icons.notes_rounded),
-                    border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10)),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: isSaving ? null : () => Navigator.pop(ctx),
-              child: const Text('إلغاء',
-                  style: TextStyle(fontFamily: 'Cairo', color: Colors.grey)),
-            ),
-            ElevatedButton(
-              onPressed: isSaving
-                  ? null
-                  : () async {
-                      final name = nameCtrl.text.trim();
-                      if (name.isEmpty) return;
-                      final limit = double.tryParse(
-                              ArabicNormalizer.normalizeDigits(limitCtrl.text)
-                                  .trim()) ??
-                          0.0;
-
-                      setDialogState(() => isSaving = true);
-                      try {
-                        await LedgerService.saveCustomer(
-                          name: name,
-                          phone: phoneCtrl.text.trim(),
-                          creditLimit: limit,
-                          notes: notesCtrl.text.trim(),
-                        );
-                        if (context.mounted) {
-                          Navigator.pop(ctx);
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text('✅ تمت إضافة العميل ($name) بنجاح',
-                                  style: const TextStyle(fontFamily: 'Cairo')),
-                              backgroundColor: const Color(0xFF27AE60),
-                            ),
-                          );
-                        }
-                      } catch (e) {
-                        setDialogState(() => isSaving = false);
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text(
-                                  'تعذرت إضافة العميل، تحقق من الاتصال وحاول مجدداً',
-                                  style: TextStyle(fontFamily: 'Cairo')),
-                              backgroundColor: Colors.red,
-                            ),
-                          );
-                        }
-                      }
-                    },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.primary,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10)),
-              ),
-              child: isSaving
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                          strokeWidth: 2, color: Colors.white),
-                    )
-                  : const Text('إضافة العميل',
-                      style: TextStyle(
-                          fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
-            ),
-          ],
-        ),
-      ),
-    ).whenComplete(() {
-      nameCtrl.dispose();
-      phoneCtrl.dispose();
-      limitCtrl.dispose();
-      notesCtrl.dispose();
-    });
+      builder: (_) => _AddCustomerDialog(hostContext: context),
+    );
   }
 
   Future<void> _restore(LedgerCustomer c) async {
@@ -862,6 +711,175 @@ class _LedgerHomeScreenState extends State<LedgerHomeScreen>
           ),
         ),
       ),
+    );
+  }
+}
+
+class _AddCustomerDialog extends StatefulWidget {
+  final BuildContext hostContext;
+  const _AddCustomerDialog({required this.hostContext});
+
+  @override
+  State<_AddCustomerDialog> createState() => _AddCustomerDialogState();
+}
+
+class _AddCustomerDialogState extends State<_AddCustomerDialog> {
+  final _nameCtrl = TextEditingController();
+  final _phoneCtrl = TextEditingController();
+  final _limitCtrl = TextEditingController();
+  final _notesCtrl = TextEditingController();
+  bool _isSaving = false;
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _phoneCtrl.dispose();
+    _limitCtrl.dispose();
+    _notesCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: context.bgCard,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      title: Row(
+        children: [
+          const Icon(Icons.person_add_rounded, color: AppColors.primary),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text('إضافة عميل جديد للدفتر',
+                style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontSize: 16,
+                    color: context.textPrimary)),
+          ),
+        ],
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _nameCtrl,
+              autofocus: true,
+              decoration: InputDecoration(
+                labelText: 'اسم العميل *',
+                labelStyle: const TextStyle(fontFamily: 'Cairo'),
+                prefixIcon: const Icon(Icons.person_outline_rounded),
+                border:
+                    OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _phoneCtrl,
+              keyboardType: TextInputType.phone,
+              decoration: InputDecoration(
+                labelText: 'رقم الهاتف (اختياري)',
+                labelStyle: const TextStyle(fontFamily: 'Cairo'),
+                hintText: 'مثال: 771234567',
+                prefixIcon: const Icon(Icons.phone_outlined),
+                border:
+                    OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _limitCtrl,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              decoration: InputDecoration(
+                labelText: 'سقف الدين المحدد (ريال)',
+                labelStyle: const TextStyle(fontFamily: 'Cairo'),
+                hintText: 'اتركه فارغاً إذا كان السقف مفتوحاً',
+                prefixIcon: const Icon(Icons.security_rounded),
+                border:
+                    OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _notesCtrl,
+              decoration: InputDecoration(
+                labelText: 'ملاحظات (اختياري)',
+                labelStyle: const TextStyle(fontFamily: 'Cairo'),
+                prefixIcon: const Icon(Icons.notes_rounded),
+                border:
+                    OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _isSaving ? null : () => Navigator.pop(context),
+          child: const Text('إلغاء',
+              style: TextStyle(fontFamily: 'Cairo', color: Colors.grey)),
+        ),
+        ElevatedButton(
+          onPressed: _isSaving
+              ? null
+              : () async {
+                  final name = _nameCtrl.text.trim();
+                  if (name.isEmpty) return;
+                  final limit = double.tryParse(
+                          ArabicNormalizer.normalizeDigits(_limitCtrl.text)
+                              .trim()) ??
+                      0.0;
+
+                  setState(() => _isSaving = true);
+                  try {
+                    await LedgerService.saveCustomer(
+                      name: name,
+                      phone: _phoneCtrl.text.trim(),
+                      creditLimit: limit,
+                      notes: _notesCtrl.text.trim(),
+                    );
+                    if (mounted) Navigator.pop(context);
+                    if (widget.hostContext.mounted) {
+                      ScaffoldMessenger.of(widget.hostContext).showSnackBar(
+                        SnackBar(
+                          content: Text('✅ تمت إضافة العميل ($name) بنجاح',
+                              style: const TextStyle(fontFamily: 'Cairo')),
+                          backgroundColor: const Color(0xFF27AE60),
+                        ),
+                      );
+                    }
+                  } catch (e) {
+                    if (mounted) setState(() => _isSaving = false);
+                    if (widget.hostContext.mounted) {
+                      ScaffoldMessenger.of(widget.hostContext).showSnackBar(
+                        const SnackBar(
+                          content: Text(
+                              'تعذر إضافة العميل حالياً، تحقق من اتصال الإنترنت',
+                              style: TextStyle(fontFamily: 'Cairo')),
+                          backgroundColor: Colors.red,
+                        ),
+                      );
+                    }
+                  }
+                },
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.primary,
+            foregroundColor: Colors.white,
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          ),
+          child: _isSaving
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                      strokeWidth: 2, color: Colors.white),
+                )
+              : const Text('إضافة العميل',
+                  style: TextStyle(
+                      fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
+        ),
+      ],
     );
   }
 }

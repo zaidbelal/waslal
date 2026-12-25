@@ -175,346 +175,20 @@ class _LedgerRecordEntryScreenState extends State<LedgerRecordEntryScreen> {
   /// فتح واجهة إضافة صنف يدوي سفلية عصرية (Modern BottomSheet)
   void _showAddManualItemSheet() {
     HapticFeedback.lightImpact();
-    final nameCtrl = TextEditingController();
-    final priceCtrl = TextEditingController();
-    final costCtrl = TextEditingController();
-    String? validation;
-    double quantity = 1.0;
-    String selectedUnit = 'حبة';
-
-    final availableUnits = ['حبة', 'باكت', 'كرتون', 'كيس', 'كيلو'];
-
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (modalCtx, setModalState) {
-            final isDark = modalCtx.isDark;
-            return Container(
-              padding: EdgeInsets.only(
-                bottom: MediaQuery.of(modalCtx).viewInsets.bottom + 20,
-                top: 16,
-                left: 20,
-                right: 20,
-              ),
-              decoration: BoxDecoration(
-                color: modalCtx.bgCard,
-                borderRadius:
-                    const BorderRadius.vertical(top: Radius.circular(24)),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.15),
-                    blurRadius: 20,
-                    offset: const Offset(0, -4),
-                  ),
-                ],
-              ),
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    // مقبض السحب
-                    Center(
-                      child: Container(
-                        width: 44,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: isDark ? Colors.grey[700] : Colors.grey[300],
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-
-                    // عنوان النافذة
-                    Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(8),
-                          decoration: BoxDecoration(
-                            color: AppColors.primary.withValues(alpha: 0.12),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: const Icon(Icons.edit_note_rounded,
-                              color: AppColors.primary, size: 22),
-                        ),
-                        const SizedBox(width: 10),
-                        Text(
-                          'إضافة صنف يدوي للفاتورة',
-                          style: TextStyle(
-                            fontFamily: 'Cairo',
-                            fontSize: 17,
-                            fontWeight: FontWeight.bold,
-                            color: modalCtx.textPrimary,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 18),
-
-                    // اسم الصنف
-                    TextField(
-                      controller: nameCtrl,
-                      autofocus: true,
-                      style: TextStyle(
-                          fontFamily: 'Cairo', color: modalCtx.textPrimary),
-                      decoration: InputDecoration(
-                        labelText: 'اسم الصنف أو البيان *',
-                        labelStyle: TextStyle(
-                            fontFamily: 'Cairo', color: modalCtx.textSecondary),
-                        hintText: 'مثال: حليب ممتاز، علبة جبن...',
-                        hintStyle: TextStyle(
-                            fontFamily: 'Cairo', color: modalCtx.textHint),
-                        prefixIcon:
-                            const Icon(Icons.shopping_bag_outlined, size: 20),
-                        filled: true,
-                        fillColor: modalCtx.bgInput,
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: BorderSide.none,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-
-                    // السعر والوحدة
-                    Row(
-                      children: [
-                        Expanded(
-                          flex: 3,
-                          child: TextField(
-                            controller: priceCtrl,
-                            keyboardType: const TextInputType.numberWithOptions(
-                                decimal: true),
-                            style: TextStyle(
-                              fontFamily: 'Cairo',
-                              fontWeight: FontWeight.bold,
-                              fontSize: 16,
-                              color: modalCtx.textPrimary,
-                            ),
-                            decoration: InputDecoration(
-                              labelText: 'سعر الوحدة (ريال) *',
-                              labelStyle: TextStyle(
-                                  fontFamily: 'Cairo',
-                                  color: modalCtx.textSecondary),
-                              prefixIcon: const Icon(
-                                  Icons.monetization_on_outlined,
-                                  size: 20),
-                              suffixText: 'ر.ي',
-                              filled: true,
-                              fillColor: modalCtx.bgInput,
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(12),
-                                borderSide: BorderSide.none,
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        // اختيار الوحدة
-                        Expanded(
-                          flex: 2,
-                          child: Container(
-                            height: 58,
-                            padding: const EdgeInsets.symmetric(horizontal: 10),
-                            decoration: BoxDecoration(
-                              color: modalCtx.bgInput,
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: DropdownButtonHideUnderline(
-                              child: DropdownButton<String>(
-                                value: selectedUnit,
-                                isExpanded: true,
-                                icon: const Icon(
-                                    Icons.keyboard_arrow_down_rounded),
-                                style: TextStyle(
-                                  fontFamily: 'Cairo',
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.bold,
-                                  color: modalCtx.textPrimary,
-                                ),
-                                dropdownColor: modalCtx.bgCard,
-                                items: availableUnits.map((u) {
-                                  return DropdownMenuItem(
-                                    value: u,
-                                    child: Text(u),
-                                  );
-                                }).toList(),
-                                onChanged: (val) {
-                                  if (val != null) {
-                                    setModalState(() => selectedUnit = val);
-                                  }
-                                },
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-
-                    // عداد الكمية
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          'الكمية:',
-                          style: TextStyle(
-                            fontFamily: 'Cairo',
-                            fontWeight: FontWeight.bold,
-                            fontSize: 15,
-                            color: modalCtx.textPrimary,
-                          ),
-                        ),
-                        Container(
-                          decoration: BoxDecoration(
-                            color: modalCtx.bgInput,
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Row(
-                            children: [
-                              IconButton(
-                                icon: const Icon(Icons.remove_rounded,
-                                    color: Colors.red),
-                                onPressed: () {
-                                  if (quantity > 1) {
-                                    setModalState(() => quantity -= 1);
-                                  }
-                                },
-                              ),
-                              Padding(
-                                padding:
-                                    const EdgeInsets.symmetric(horizontal: 12),
-                                child: Text(
-                                  quantity.toStringAsFixed(0),
-                                  style: TextStyle(
-                                    fontFamily: 'Cairo',
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.bold,
-                                    color: modalCtx.textPrimary,
-                                  ),
-                                ),
-                              ),
-                              IconButton(
-                                icon: const Icon(Icons.add_rounded,
-                                    color: AppColors.primary),
-                                onPressed: () {
-                                  setModalState(() => quantity += 1);
-                                },
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    TextField(
-                        controller: costCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true),
-                        decoration: InputDecoration(
-                            labelText: 'تكلفة شراء الوحدة (اختياري)',
-                            helperText:
-                                'لحساب هامش الربح. لا تظهر في كشف العميل.',
-                            helperMaxLines: 2,
-                            suffixText: 'ر.ي',
-                            filled: true,
-                            fillColor: modalCtx.bgInput,
-                            border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(12),
-                                borderSide: BorderSide.none))),
-                    if (validation != null)
-                      Text(validation!,
-                          style: TextStyle(
-                              color: Theme.of(modalCtx).colorScheme.error)),
-                    const SizedBox(height: 22),
-
-                    // زر الإدراج
-                    SizedBox(
-                      height: 50,
-                      child: ElevatedButton.icon(
-                        onPressed: () {
-                          final name = nameCtrl.text.trim();
-                          final price = double.tryParse(
-                                  ArabicNormalizer.normalizeDigits(
-                                          priceCtrl.text)
-                                      .replaceAll('٫', '.')
-                                      .trim()) ??
-                              0.0;
-                          final rawCost =
-                              ArabicNormalizer.normalizeDigits(costCtrl.text)
-                                  .trim()
-                                  .replaceAll('٫', '.');
-                          final cost = double.tryParse(rawCost);
-                          bool validPrice(double n) =>
-                              n.isFinite &&
-                              n >= 0 &&
-                              (n * 100 - (n * 100).round()).abs() < 0.000001;
-                          if (name.isEmpty ||
-                              price <= 0 ||
-                              !validPrice(price) ||
-                              !quantity.isFinite ||
-                              quantity <= 0 ||
-                              (rawCost.isNotEmpty &&
-                                  (cost == null || !validPrice(cost)))) {
-                            setModalState(() => validation =
-                                'تحقق من الاسم والكمية والأسعار. يُسمح بمنزلتين عشريتين للسعر.');
-                            return;
-                          }
-
-                          setState(() {
-                            _items.add(
-                              LedgerItem(
-                                productId:
-                                    'manual_${DateTime.now().millisecondsSinceEpoch}',
-                                name: name,
-                                quantity: quantity,
-                                unitLabel: selectedUnit,
-                                unitPrice: price,
-                                unitCost: cost,
-                                subtotal:
-                                    ((price * 100).round() * quantity).round() /
-                                        100,
-                              ),
-                            );
-                            _errorMessage = null;
-                          });
-                          Navigator.pop(ctx);
-                        },
-                        icon: const Icon(Icons.add_shopping_cart_rounded,
-                            size: 20),
-                        label: const Text(
-                          'إدراج في الفاتورة',
-                          style: TextStyle(
-                            fontFamily: 'Cairo',
-                            fontWeight: FontWeight.bold,
-                            fontSize: 15,
-                          ),
-                        ),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.primary,
-                          foregroundColor: Colors.white,
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12)),
-                          elevation: 0,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          },
-        );
-      },
-    ).whenComplete(() {
-      nameCtrl.dispose();
-      priceCtrl.dispose();
-      costCtrl.dispose();
-    });
+      builder: (_) => _ManualLedgerItemSheet(
+        onAdd: (item) {
+          if (!mounted) return;
+          setState(() {
+            _items.add(item);
+            _errorMessage = null;
+          });
+        },
+      ),
+    );
   }
 
   /// تأكيد وترحيل القيد للدفتر سحابياً
@@ -1830,6 +1504,327 @@ class _LedgerRecordEntryScreenState extends State<LedgerRecordEntryScreen> {
                       "${_type == 'debt' ? 'تسجيل دين' : 'استلام'} · ${ledgerMoney(total)} ر.ي",
                       style: TextStyle(
                           fontSize: 16, fontWeight: FontWeight.bold))),
+        ),
+      ),
+    );
+  }
+}
+
+class _ManualLedgerItemSheet extends StatefulWidget {
+  final ValueChanged<LedgerItem> onAdd;
+  const _ManualLedgerItemSheet({required this.onAdd});
+
+  @override
+  State<_ManualLedgerItemSheet> createState() => _ManualLedgerItemSheetState();
+}
+
+class _ManualLedgerItemSheetState extends State<_ManualLedgerItemSheet> {
+  static const _availableUnits = ['حبة', 'باكت', 'كرتون', 'كيس', 'كيلو'];
+
+  final _nameCtrl = TextEditingController();
+  final _priceCtrl = TextEditingController();
+  final _costCtrl = TextEditingController();
+  String? _validation;
+  double _quantity = 1.0;
+  String _selectedUnit = 'حبة';
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _priceCtrl.dispose();
+    _costCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = context.isDark;
+    return Container(
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.of(context).viewInsets.bottom + 20,
+        top: 16,
+        left: 20,
+        right: 20,
+      ),
+      decoration: BoxDecoration(
+        color: context.bgCard,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.15),
+            blurRadius: 20,
+            offset: const Offset(0, -4),
+          ),
+        ],
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                width: 44,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: isDark ? Colors.grey[700] : Colors.grey[300],
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: AppColors.primary.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(Icons.edit_note_rounded,
+                      color: AppColors.primary, size: 22),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'إضافة صنف يدوي للفاتورة',
+                    style: TextStyle(
+                      fontFamily: 'Cairo',
+                      fontSize: 17,
+                      fontWeight: FontWeight.bold,
+                      color: context.textPrimary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
+            TextField(
+              controller: _nameCtrl,
+              autofocus: true,
+              style: TextStyle(fontFamily: 'Cairo', color: context.textPrimary),
+              decoration: InputDecoration(
+                labelText: 'اسم الصنف أو البيان *',
+                labelStyle:
+                    TextStyle(fontFamily: 'Cairo', color: context.textSecondary),
+                hintText: 'مثال: حليب ممتاز، علبة جبن...',
+                hintStyle: TextStyle(fontFamily: 'Cairo', color: context.textHint),
+                prefixIcon: const Icon(Icons.shopping_bag_outlined, size: 20),
+                filled: true,
+                fillColor: context.bgInput,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Expanded(
+                  flex: 3,
+                  child: TextField(
+                    controller: _priceCtrl,
+                    keyboardType:
+                        const TextInputType.numberWithOptions(decimal: true),
+                    style: TextStyle(
+                      fontFamily: 'Cairo',
+                      fontWeight: FontWeight.bold,
+                      fontSize: 16,
+                      color: context.textPrimary,
+                    ),
+                    decoration: InputDecoration(
+                      labelText: 'سعر الوحدة (ريال) *',
+                      labelStyle: TextStyle(
+                          fontFamily: 'Cairo', color: context.textSecondary),
+                      prefixIcon:
+                          const Icon(Icons.monetization_on_outlined, size: 20),
+                      suffixText: 'ر.ي',
+                      filled: true,
+                      fillColor: context.bgInput,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide.none,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  flex: 2,
+                  child: Container(
+                    height: 58,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    decoration: BoxDecoration(
+                      color: context.bgInput,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<String>(
+                        value: _selectedUnit,
+                        isExpanded: true,
+                        icon: const Icon(Icons.keyboard_arrow_down_rounded),
+                        style: TextStyle(
+                          fontFamily: 'Cairo',
+                          fontSize: 14,
+                          fontWeight: FontWeight.bold,
+                          color: context.textPrimary,
+                        ),
+                        dropdownColor: context.bgCard,
+                        items: _availableUnits.map((u) {
+                          return DropdownMenuItem(value: u, child: Text(u));
+                        }).toList(),
+                        onChanged: (val) {
+                          if (val != null) {
+                            setState(() => _selectedUnit = val);
+                          }
+                        },
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  'الكمية:',
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontWeight: FontWeight.bold,
+                    fontSize: 15,
+                    color: context.textPrimary,
+                  ),
+                ),
+                Container(
+                  decoration: BoxDecoration(
+                    color: context.bgInput,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    children: [
+                      IconButton(
+                        icon: const Icon(Icons.remove_rounded, color: Colors.red),
+                        onPressed: () {
+                          if (_quantity > 1) setState(() => _quantity -= 1);
+                        },
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: Text(
+                          _quantity.toStringAsFixed(0),
+                          style: TextStyle(
+                            fontFamily: 'Cairo',
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                            color: context.textPrimary,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.add_rounded,
+                            color: AppColors.primary),
+                        onPressed: () => setState(() => _quantity += 1),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: _costCtrl,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              decoration: InputDecoration(
+                labelText: 'تكلفة شراء الوحدة (اختياري)',
+                helperText: 'لحساب هامش الربح. لا تظهر في كشف العميل.',
+                helperMaxLines: 2,
+                suffixText: 'ر.ي',
+                filled: true,
+                fillColor: context.bgInput,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+            ),
+            if (_validation != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  _validation!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ),
+            const SizedBox(height: 22),
+            SizedBox(
+              height: 50,
+              child: ElevatedButton.icon(
+                onPressed: () {
+                  final name = _nameCtrl.text.trim();
+                  final price = double.tryParse(
+                          ArabicNormalizer.normalizeDigits(_priceCtrl.text)
+                              .replaceAll('٫', '.')
+                              .trim()) ??
+                      0.0;
+                  final rawCost =
+                      ArabicNormalizer.normalizeDigits(_costCtrl.text)
+                          .trim()
+                          .replaceAll('٫', '.');
+                  final cost = double.tryParse(rawCost);
+                  bool validPrice(double n) =>
+                      n.isFinite &&
+                      n >= 0 &&
+                      (n * 100 - (n * 100).round()).abs() < 0.000001;
+                  if (name.isEmpty ||
+                      price <= 0 ||
+                      !validPrice(price) ||
+                      !_quantity.isFinite ||
+                      _quantity <= 0 ||
+                      (rawCost.isNotEmpty &&
+                          (cost == null || !validPrice(cost)))) {
+                    setState(() => _validation =
+                        'تحقق من الاسم والكمية والأسعار. يُسمح بمنزلتين عشريتين للسعر.');
+                    return;
+                  }
+
+                  widget.onAdd(
+                    LedgerItem(
+                      productId:
+                          'manual_${DateTime.now().millisecondsSinceEpoch}',
+                      name: name,
+                      quantity: _quantity,
+                      unitLabel: _selectedUnit,
+                      unitPrice: price,
+                      unitCost: cost,
+                      subtotal:
+                          ((price * 100).round() * _quantity).round() / 100,
+                    ),
+                  );
+                  Navigator.pop(context);
+                },
+                icon: const Icon(Icons.add_shopping_cart_rounded, size: 20),
+                label: const Text(
+                  'إدراج في الفاتورة',
+                  style: TextStyle(
+                    fontFamily: 'Cairo',
+                    fontWeight: FontWeight.bold,
+                    fontSize: 15,
+                  ),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primary,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12)),
+                  elevation: 0,
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );

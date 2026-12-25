@@ -53,6 +53,9 @@ String _productTerm(String word) {
   return const {
     'مويه':'مياه', 'مويا':'مياه', 'ميا':'مياه', 'صغيره':'صغير',
     'كبيره':'كبير', 'متوسطه':'وسط', 'متوسط':'وسط', 'ملي':'مل', 'غرام':'جرام',
+    'ببسي':'بيبسي', 'ببس':'بيبسي', 'كوكا':'كولا', 'بسكوت':'بسكويت',
+    'عصاير':'عصير', 'عصيرات':'عصير', 'حليبه':'حليب', 'تونه':'تونة',
+    'شبسي':'شيبس', 'شبس':'شيبس', 'اندومي':'إندومي',
   }[t] ?? t;
 }
 
@@ -184,7 +187,7 @@ Iterable<CartItem> _packs(ProductModel p) sync* {
 
 List<String> _indexText(CartItem i) {
   final size = i.selectedVariant?.sizeMl ?? i.selectedUnit?.sizeMl ?? i.product.sizeMl;
-  return _cartText('${_description(i)} ${i.selectedVariant?.sizeText ?? ''} '
+  return _cartText('${_description(i)} ${i.product.description ?? ''} ${i.selectedVariant?.sizeText ?? ''} '
       '${size == null ? '' : '${size.round()} مل'}').split(' ').map(_productTerm).toList();
 }
 // The query is normalized once, even when the catalog has thousands of packs.
@@ -984,6 +987,62 @@ extension _Commands on _ZazaState {
 
   Future<Map<String, dynamic>> executeGeminiTool(String name, Map<String, dynamic> args) async {
     switch (name) {
+      case 'browse_wholesale_catalog':
+        if (!s.own) return {'error': 'تصفح كتالوج الجملة متاح لمالك المتجر فقط.'};
+        await _ensureCatalogLoaded();
+        if (!active) return {'error': 'تم إغلاق المساعد.'};
+        final categoryHint = (args['category_hint'] ?? '').toString().trim();
+        final sortBy = (args['sort_by'] ?? 'default').toString();
+        final limit = (args['limit'] is num ? (args['limit'] as num).round() : 8).clamp(1, 15);
+        var items = (catalog ?? <ProductModel>[])
+            .expand(_packs)
+            .where((i) => (i.selectedVariant?.stock ?? i.product.baseStock) > 0)
+            .toList();
+        if (categoryHint.isNotEmpty) {
+          final filtered = _searchCatalogPacks(categoryHint)
+              .where((i) => (i.selectedVariant?.stock ?? i.product.baseStock) > 0)
+              .toList();
+          if (filtered.isNotEmpty) items = filtered;
+        }
+        if (sortBy == 'cheapest') {
+          items.sort((a, b) => a.unitPrice.compareTo(b.unitPrice));
+        } else if (sortBy == 'popular') {
+          items.sort((a, b) => b.product.salesCount.compareTo(a.product.salesCount));
+        }
+        // Keep one primary pack per product when browsing generally so results are diverse.
+        final seenProducts = <String>{};
+        final diverse = <CartItem>[];
+        for (final it in items) {
+          if (seenProducts.add(it.product.id)) {
+            diverse.add(it);
+            if (diverse.length >= limit) break;
+          }
+        }
+        route = 'shop';
+        return {
+          'total_products_in_catalog': catalog?.length ?? 0,
+          'showing': diverse.length,
+          'items': diverse.map(_packSummary).toList(),
+        };
+
+      case 'confirm_pending_plan':
+        if (!s.own) return {'error': 'السلة متاحة لمالك المتجر فقط.'};
+        final confirm = args['confirm'] == true;
+        if (!confirm) {
+          clearRequest();
+          return {'ok': true, 'message': 'تم إلغاء المقترح ولم تتغيّر السلة.'};
+        }
+        if (plan.isNotEmpty) {
+          await applyPlan();
+          return {
+            'ok': true,
+            'message': answer,
+            'cart_count': ref.read(cartProvider).length,
+            'cart_total_yer': ledgerMoney(ref.read(cartTotalProvider)),
+          };
+        }
+        return {'ok': false, 'message': 'لا يوجد مقترح معلق لاعتماده حاليًا.'};
+
       case 'search_wholesale_catalog':
         if (!s.own) return {'error': 'البحث والشراء بالجملة متاح لمالك المتجر فقط.'};
         final query = (args['query'] ?? '').toString().trim();

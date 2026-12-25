@@ -77,212 +77,15 @@ class _DriverOrderDetailScreenState extends State<DriverOrderDetailScreen> {
 
   Future<void> _showReportIssueSheet(
       BuildContext context, Map<String, dynamic> orderData) async {
-    const reasons = [
-      'العميل لا يرد على الهاتف',
-      'المحل / البقالة مغلق حالياً',
-      'العنوان غير دقيق أو تعذر الوصول',
-      'العميل طلب تأجيل التسليم',
-      'رفض العميل استلام الطلب',
-    ];
-    String selectedReason = reasons.first;
-    final notesCtrl = TextEditingController();
-    bool submitting = false;
-
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (modalCtx) => StatefulBuilder(
-        builder: (ctx, setModalState) => Container(
-          padding: EdgeInsets.fromLTRB(
-            20,
-            14,
-            20,
-            20 +
-                MediaQuery.of(ctx).viewInsets.bottom +
-                MediaQuery.of(ctx).padding.bottom,
-          ),
-          decoration: BoxDecoration(
-            color: ctx.bgCard,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-          ),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Center(
-                  child: Container(
-                    width: 40,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: ctx.borderColor,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: Colors.orange.withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: const Icon(Icons.report_problem_rounded,
-                          color: Colors.orange, size: 20),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        'إبلاغ عن تعذر التسليم',
-                        style: TextStyle(
-                          fontFamily: 'Cairo',
-                          fontSize: 16,
-                          fontWeight: FontWeight.w800,
-                          color: ctx.textPrimary,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                ...reasons.map((r) {
-                  final isSel = r == selectedReason;
-                  return InkWell(
-                    onTap: () => setModalState(() => selectedReason = r),
-                    borderRadius: BorderRadius.circular(10),
-                    child: Container(
-                      margin: const EdgeInsets.only(bottom: 6),
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 10),
-                      decoration: BoxDecoration(
-                        color: isSel
-                            ? Colors.orange.withValues(alpha: 0.12)
-                            : ctx.bgInput,
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: isSel ? Colors.orange : ctx.borderColor,
-                        ),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            isSel
-                                ? Icons.radio_button_checked_rounded
-                                : Icons.radio_button_off_rounded,
-                            size: 18,
-                            color: isSel ? Colors.orange : ctx.textSecondary,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              r,
-                              style: TextStyle(
-                                fontFamily: 'Cairo',
-                                fontSize: 13,
-                                fontWeight:
-                                    isSel ? FontWeight.w700 : FontWeight.w500,
-                                color: ctx.textPrimary,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                }),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: notesCtrl,
-                  maxLines: 2,
-                  style: TextStyle(
-                      fontFamily: 'Cairo',
-                      fontSize: 13,
-                      color: ctx.textPrimary),
-                  decoration: InputDecoration(
-                    hintText: 'تفاصيل إضافية للإدارة (اختياري)...',
-                    hintStyle: TextStyle(
-                        fontFamily: 'Cairo', fontSize: 12, color: ctx.textHint),
-                    filled: true,
-                    fillColor: ctx.bgInput,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: BorderSide.none,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                ElevatedButton.icon(
-                  onPressed: submitting
-                      ? null
-                      : () async {
-                          setModalState(() => submitting = true);
-                          try {
-                            await OrdersService.reportDeliveryIssue(
-                              orderId: widget.orderId,
-                              reason: selectedReason,
-                              notes: notesCtrl.text.trim(),
-                            );
-                            if (ctx.mounted) Navigator.pop(ctx);
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text(
-                                    '✅ تم إرسال البلاغ للإدارة فوراً',
-                                    style: TextStyle(fontFamily: 'Cairo'),
-                                  ),
-                                  backgroundColor: AppColors.primary,
-                                  behavior: SnackBarBehavior.floating,
-                                ),
-                              );
-                            }
-                          } catch (_) {
-                            if (ctx.mounted) {
-                              setModalState(() => submitting = false);
-                            }
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text(
-                                    'تعذر إرسال البلاغ السحابي حالياً، يمكنك الاتصال بالإدارة مباشرة',
-                                    style: TextStyle(fontFamily: 'Cairo'),
-                                  ),
-                                  backgroundColor: Colors.red,
-                                  behavior: SnackBarBehavior.floating,
-                                ),
-                              );
-                            }
-                          }
-                        },
-                  icon: submitting
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(
-                              strokeWidth: 2, color: Colors.white),
-                        )
-                      : const Icon(Icons.send_rounded, size: 18),
-                  label: Text(
-                    submitting ? 'جاري الإرسال...' : 'إرسال البلاغ للإدارة',
-                    style: const TextStyle(
-                        fontFamily: 'Cairo', fontWeight: FontWeight.w800),
-                  ),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.orange.shade700,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14)),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
+      builder: (_) => _ReportIssueSheet(
+        orderId: widget.orderId,
+        hostContext: context,
       ),
-    ).whenComplete(() => notesCtrl.dispose());
+    );
   }
 
   @override
@@ -1247,6 +1050,231 @@ class _ItemRow extends StatelessWidget {
                 color: AppColors.primary),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _ReportIssueSheet extends StatefulWidget {
+  final String orderId;
+  final BuildContext hostContext;
+
+  const _ReportIssueSheet({
+    required this.orderId,
+    required this.hostContext,
+  });
+
+  @override
+  State<_ReportIssueSheet> createState() => _ReportIssueSheetState();
+}
+
+class _ReportIssueSheetState extends State<_ReportIssueSheet> {
+  static const _reasons = [
+    'العميل لا يرد على الهاتف',
+    'المحل / البقالة مغلق حالياً',
+    'العنوان غير دقيق أو تعذر الوصول',
+    'العميل طلب تأجيل التسليم',
+    'رفض العميل استلام الطلب',
+  ];
+
+  String _selectedReason = _reasons.first;
+  final _notesCtrl = TextEditingController();
+  bool _submitting = false;
+
+  @override
+  void dispose() {
+    _notesCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: EdgeInsets.fromLTRB(
+        20,
+        14,
+        20,
+        20 +
+            MediaQuery.of(context).viewInsets.bottom +
+            MediaQuery.of(context).padding.bottom,
+      ),
+      decoration: BoxDecoration(
+        color: context.bgCard,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: context.borderColor,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: Colors.orange.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(Icons.report_problem_rounded,
+                      color: Colors.orange, size: 20),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'إبلاغ عن تعذر التسليم',
+                    style: TextStyle(
+                      fontFamily: 'Cairo',
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      color: context.textPrimary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            ..._reasons.map((r) {
+              final isSel = r == _selectedReason;
+              return InkWell(
+                onTap: () => setState(() => _selectedReason = r),
+                borderRadius: BorderRadius.circular(10),
+                child: Container(
+                  margin: const EdgeInsets.only(bottom: 6),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: isSel
+                        ? Colors.orange.withValues(alpha: 0.12)
+                        : context.bgInput,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: isSel ? Colors.orange : context.borderColor,
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        isSel
+                            ? Icons.radio_button_checked_rounded
+                            : Icons.radio_button_off_rounded,
+                        size: 18,
+                        color: isSel ? Colors.orange : context.textSecondary,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          r,
+                          style: TextStyle(
+                            fontFamily: 'Cairo',
+                            fontSize: 13,
+                            fontWeight:
+                                isSel ? FontWeight.w700 : FontWeight.w500,
+                            color: context.textPrimary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _notesCtrl,
+              maxLines: 2,
+              style: TextStyle(
+                  fontFamily: 'Cairo',
+                  fontSize: 13,
+                  color: context.textPrimary),
+              decoration: InputDecoration(
+                hintText: 'تفاصيل إضافية للإدارة (اختياري)...',
+                hintStyle: TextStyle(
+                    fontFamily: 'Cairo', fontSize: 12, color: context.textHint),
+                filled: true,
+                fillColor: context.bgInput,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            ElevatedButton.icon(
+              onPressed: _submitting
+                  ? null
+                  : () async {
+                      setState(() => _submitting = true);
+                      try {
+                        await OrdersService.reportDeliveryIssue(
+                          orderId: widget.orderId,
+                          reason: _selectedReason,
+                          notes: _notesCtrl.text.trim(),
+                        );
+                        if (mounted) Navigator.pop(context);
+                        if (widget.hostContext.mounted) {
+                          ScaffoldMessenger.of(widget.hostContext).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                '✅ تم إرسال البلاغ للإدارة فوراً',
+                                style: TextStyle(fontFamily: 'Cairo'),
+                              ),
+                              backgroundColor: AppColors.primary,
+                              behavior: SnackBarBehavior.floating,
+                            ),
+                          );
+                        }
+                      } catch (_) {
+                        if (mounted) {
+                          setState(() => _submitting = false);
+                        }
+                        if (widget.hostContext.mounted) {
+                          ScaffoldMessenger.of(widget.hostContext).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'تعذر إرسال البلاغ السحابي حالياً، يمكنك الاتصال بالإدارة مباشرة',
+                                style: TextStyle(fontFamily: 'Cairo'),
+                              ),
+                              backgroundColor: Colors.red,
+                              behavior: SnackBarBehavior.floating,
+                            ),
+                          );
+                        }
+                      }
+                    },
+              icon: _submitting
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: Colors.white),
+                    )
+                  : const Icon(Icons.send_rounded, size: 18),
+              label: Text(
+                _submitting ? 'جاري الإرسال...' : 'إرسال البلاغ للإدارة',
+                style: const TextStyle(
+                    fontFamily: 'Cairo', fontWeight: FontWeight.w800),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.orange.shade700,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14)),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

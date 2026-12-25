@@ -106,85 +106,32 @@ class ZazaPanel extends ConsumerStatefulWidget {
 
 class _ZazaState extends ConsumerState<ZazaPanel> with WidgetsBindingObserver {
   final input = TextEditingController();
-  final speaker = FlutterTts();
   final mic = speech.SpeechToText();
   final scroll = ScrollController();
   static _ZazaState? receiver;
   final focus = FocusNode();
-  bool speaking = true, economy = true, listening = false, thinking = false;
+  bool economy = true, listening = false, thinking = false;
   int session = 0;
-  String answer = 'أهلاً بك! اسألني عن متجرك أو اطلب إضافة أصناف للسلة أو تجهيز فاتورة.', heard = '', route = '';
-  bool consented = false, reviewVoice = true;
-  double rate = .58;
-  String voiceName = '', voiceLocale = '', listenLocale = '';
+  String answer = 'أهلاً بك! اسمعك وأكتب لك الرد هنا. اسألني عن متجرك أو اطلب إضافة أصناف للسلة.', heard = '', route = '';
+  bool reviewVoice = true;
+  String listenLocale = '';
   final conversation = <Map<String, String>>[];
-  int reading = 0;
-  String get audioKey => 'zaza_audio_v2_${s.scope}';
-  String get consentKey => 'zaza_ai_consent_v1_${s.scope}';
+  String get audioKey => 'zaza_listen_v3_${s.scope}';
 
   Future<void> _restorePrefs() async {
     try {
       final raw = await _safe.read(key: audioKey);
-      final aiConsent = await _safe.read(key: consentKey);
-      if (!active) return;
-      if (aiConsent == '1') consented = true;
-      if (raw != null) {
-        final m = obj(jsonDecode(raw));
-        setState(() {
-          rate = ((m['rate'] as num?)?.toDouble() ?? .58).clamp(.35, .80).toDouble();
-          voiceName = m['name'] ?? '';
-          voiceLocale = m['locale'] ?? '';
-          listenLocale = m['listen'] ?? '';
-          reviewVoice = m['review'] != false;
-        });
-      }
+      if (!active || raw == null) return;
+      final m = obj(jsonDecode(raw));
+      setState(() {
+        listenLocale = m['listen'] ?? '';
+        reviewVoice = m['review'] != false;
+      });
     } catch (_) {}
   }
 
-  Future<void> _speakText(String raw, {bool preview = false}) async {
-    final token = ++reading;
-    try {
-      await speaker.stop();
-      if (!mounted || token != reading) return;
-      await speaker.setLanguage(voiceLocale.isEmpty ? 'ar-SA' : voiceLocale);
-      if (voiceName.isNotEmpty) {
-        try {
-          await speaker.setVoice({'name': voiceName, 'locale': voiceLocale});
-        } catch (_) {}
-      }
-      await speaker.setSpeechRate(rate);
-      await speaker.setPitch(1.0);
-      final text = raw
-          .replaceAll(RegExp(r'https?://\S+'), 'رابط')
-          .replaceAll(RegExp(r'[*#_\x60]+'), '')
-          .replaceAll('ر.ي', 'ريال يمني')
-          .replaceAll('•', '، ')
-          .replaceAll('×', ' في ')
-          .replaceAll(RegExp(r'\n+'), '. ');
-      if (token == reading && mounted && (preview || (active && speaking && !listening))) {
-        await speaker.speak(text);
-      }
-    } catch (_) {
-      if (active && token == reading) toast(context, 'تعذّر النطق، راجع الصوت العربي في إعدادات الجهاز.');
-    }
-  }
-
-  Future<void> _audioSettings() async {
+  Future<void> _listenSettings() async {
     if (!active || thinking || listening) return;
-    reading++;
-    final voices = <Map<String, String>>[];
-    try {
-      await speaker.stop();
-      final available = await speaker.getVoices;
-      if (available is List) {
-        for (final v in available.whereType<Map>()) {
-          final name = (v['name'] ?? '').toString(), locale = (v['locale'] ?? '').toString();
-          if (name.isEmpty || !locale.toLowerCase().startsWith('ar') || v['network_required'].toString() == 'true') continue;
-          if (!voices.any((x) => x['name'] == name && x['locale'] == locale)) voices.add({'name': name, 'locale': locale});
-        }
-      }
-    } catch (_) {}
-    if (!active) return;
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -193,19 +140,14 @@ class _ZazaState extends ConsumerState<ZazaPanel> with WidgetsBindingObserver {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, update) => SafeArea(
           child: ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * .8),
+            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * .7),
             child: ListView(
               shrinkWrap: true,
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 18),
               children: [
-                heading('الصوت وفهم الكلام'),
-                Text('سرعة القراءة • ${(rate * 100).round()} من 100'),
-                Slider(min: .35, max: .80, divisions: 45, value: rate, onChanged: (v) => update(() => rate = v)),
-                TextButton.icon(
-                  icon: const Icon(Icons.play_arrow_rounded),
-                  label: const Text('تجربة الصوت'),
-                  onPressed: () => _speakText('حياك الله، كيف أقدر أساعدك اليوم؟ خلينا نراجع الموضوع خطوة خطوة.', preview: true),
-                ),
+                heading('إعدادات الاستماع (كتابة فقط)'),
+                const Text('زازا يستمع لصوتك ويكتب رده نصيًا فقط دون نطق صوتي.'),
+                const SizedBox(height: 12),
                 heading('لهجة الاستماع'),
                 Wrap(
                   spacing: 8,
@@ -218,34 +160,17 @@ class _ZazaState extends ConsumerState<ZazaPanel> with WidgetsBindingObserver {
                       ),
                   ],
                 ),
+                const SizedBox(height: 6),
                 const Text('عند غياب اللهجة المختارة يستخدم الجهاز لهجة عربية متاحة.'),
+                const SizedBox(height: 8),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('مراجعة النص الصوتي قبل الإرسال'),
-                  subtitle: const Text('يعرض النص لتعديله إن لزم قبل التنفيذ.'),
+                  subtitle: const Text('يعرض ما سمعه لتعديله إن لزم قبل الإرسال.'),
                   value: reviewVoice,
                   onChanged: (v) => update(() => reviewVoice = v),
                 ),
-                heading('أصوات العربية على الجهاز'),
-                ListTile(
-                  title: const Text('الصوت الافتراضي'),
-                  trailing: voiceName.isEmpty ? const Icon(Icons.check) : null,
-                  onTap: () => update(() {
-                    voiceName = '';
-                    voiceLocale = '';
-                  }),
-                ),
-                for (final v in voices)
-                  ListTile(
-                    title: Text(v['name']!),
-                    subtitle: Text(v['locale']!),
-                    trailing: voiceName == v['name'] && voiceLocale == v['locale'] ? const Icon(Icons.check) : null,
-                    onTap: () => update(() {
-                      voiceName = v['name']!;
-                      voiceLocale = v['locale']!;
-                    }),
-                  ),
-                action('تم', Icons.check, () => Navigator.pop(ctx)),
+                action('حفظ', Icons.check, () => Navigator.pop(ctx)),
               ],
             ),
           ),
@@ -253,38 +178,45 @@ class _ZazaState extends ConsumerState<ZazaPanel> with WidgetsBindingObserver {
       ),
     );
     if (!active) return;
-    reading++;
-    try {
-      await speaker.stop();
-    } catch (_) {}
     try {
       await _safe.write(
         key: audioKey,
-        value: jsonEncode({
-          'rate': rate,
-          'name': voiceName,
-          'locale': voiceLocale,
-          'listen': listenLocale,
-          'review': reviewVoice,
-        }),
+        value: jsonEncode({'listen': listenLocale, 'review': reviewVoice}),
       );
     } catch (_) {}
   }
 
-  Future<bool> _ensureAiConsent() async {
-    if (consented) return true;
-    final ok = await confirm(
-      context,
-      'تفعيل ذكاء زازا عبر Google Gemini',
-      'سيفهم زازا أسئلتك بالذكاء الاصطناعي وينفّذ أوامر المتجر والسلة داخل وصال، بدون إرسال كلمات مرور أو مفاتيح سرية. يتم حفظ موافقتك على هذا الجهاز.',
-      action: 'تفعيل الذكاء',
-    );
-    if (!ok || !active) return false;
-    consented = true;
-    try {
-      await _safe.write(key: consentKey, value: '1');
-    } catch (_) {}
-    return true;
+  Map<String, dynamic> _buildStoreContext(Map<String, CartItem> cart) {
+    final orders = ref.read(merchantOrdersProvider);
+    final activeOrders = orders.where((o) => !const {'delivered', 'cancelled', 'rejected', 'returned'}.contains(o['status'])).length;
+    final ctx = <String, dynamic>{
+      'isOwner': s.own,
+      'storeReady': s.ready && s.data.isNotEmpty,
+      'shiftOpen': s.opened,
+      'offline': s.offline,
+      'today': s.today,
+      'storeItemsCount': s.catalog.length,
+      'lowStockCount': s.low.length,
+      'dueDebtsCount': s.due.length,
+      'activeOrdersCount': activeOrders,
+      'cartCount': cart.length,
+      'cartTotal': ref.read(cartTotalProvider).round(),
+      'hasPendingPlan': plan.isNotEmpty,
+      'hasPendingChoices': choices.isNotEmpty,
+      'cartItems': cart.values
+          .take(12)
+          .map((i) => {'label': _description(i), 'qty': i.quantity})
+          .toList(),
+    };
+    if (s.own && s.data.isNotEmpty) {
+      final sales = sumDays(s, 'sales', 1);
+      final cost = sumDays(s, 'cost', 1);
+      final expense = sumDays(s, 'expense', 1);
+      ctx['todaySalesYER'] = money(sales);
+      ctx['todayProfitYER'] = money(sales - cost - expense);
+      ctx['lowStockPreview'] = s.low.take(6).map((i) => i['name'].toString()).toList();
+    }
+    return ctx;
   }
 
   Future<void> _askGemini(String raw) async {
@@ -296,12 +228,6 @@ class _ZazaState extends ConsumerState<ZazaPanel> with WidgetsBindingObserver {
       return;
     }
 
-    if (!await _ensureAiConsent()) {
-      await respond(raw, approved: false);
-      return;
-    }
-    if (!active) return;
-
     clearRequest();
     stockOptions = [];
     focusItem = null;
@@ -310,20 +236,9 @@ class _ZazaState extends ConsumerState<ZazaPanel> with WidgetsBindingObserver {
     await ref.read(cartProvider.notifier).ready;
     if (!active || !s.valid(g)) return;
     final cart = ref.read(cartProvider);
-    final ctxPayload = <String, dynamic>{
-      'isOwner': s.own,
-      'shiftOpen': s.opened,
-      'offline': s.offline,
-      'today': s.today,
-      'cartCount': cart.length,
-      'cartTotal': ref.read(cartTotalProvider).round(),
-      'cartItems': cart.values
-          .take(12)
-          .map((i) => {'label': _description(i), 'qty': i.quantity})
-          .toList(),
-    };
+    final ctxPayload = _buildStoreContext(cart);
     final historyPayload = <Map<String, String>>[
-      for (final pair in conversation.length > 5 ? conversation.sublist(conversation.length - 5) : conversation) ...[
+      for (final pair in conversation.length > 6 ? conversation.sublist(conversation.length - 6) : conversation) ...[
         {'role': 'user', 'text': pair['q']!},
         {'role': 'model', 'text': pair['a']!},
       ]
@@ -331,7 +246,7 @@ class _ZazaState extends ConsumerState<ZazaPanel> with WidgetsBindingObserver {
 
     final callable = FirebaseFunctions.instanceFor(region: 'us-central1').httpsCallable(
       'zazaAssist',
-      options: HttpsCallableOptions(timeout: const Duration(seconds: 34)),
+      options: HttpsCallableOptions(timeout: const Duration(seconds: 55)),
     );
 
     try {
@@ -345,7 +260,7 @@ class _ZazaState extends ConsumerState<ZazaPanel> with WidgetsBindingObserver {
       if (!active || !s.valid(g)) return;
       var data = obj(jsonDecode(jsonEncode(res.data)));
 
-      for (var round = 0; round < 4 && data['status'] == 'tool_calls'; round++) {
+      for (var round = 0; round < 6 && data['status'] == 'tool_calls'; round++) {
         final turnId = (data['turnId'] ?? '').toString();
         final turns = List<dynamic>.from(data['turns'] is List ? data['turns'] as List : const []);
         final calls = rows(data['calls']);
@@ -366,7 +281,7 @@ class _ZazaState extends ConsumerState<ZazaPanel> with WidgetsBindingObserver {
           'turnId': turnId,
           'turns': turns,
           'toolResponses': toolResponses,
-          'context': ctxPayload,
+          'context': _buildStoreContext(ref.read(cartProvider)),
         });
         if (!active || !s.valid(g)) return;
         data = obj(jsonDecode(jsonEncode(res.data)));
@@ -374,12 +289,12 @@ class _ZazaState extends ConsumerState<ZazaPanel> with WidgetsBindingObserver {
 
       final reply = (data['answer'] ?? '').toString().trim();
       if (reply.isEmpty) {
-        await _fallbackOrError(raw, 'لم يصل رد واضح من Gemini. أعد المحاولة.');
+        await say('لم يصل رد واضح من Gemini. أعد المحاولة.', private: true);
         return;
       }
 
       conversation.add({'q': trimmed, 'a': reply});
-      if (conversation.length > 8) conversation.removeAt(0);
+      if (conversation.length > 10) conversation.removeAt(0);
       await say(reply, link: route);
     } on FirebaseFunctionsException catch (e) {
       if (!active || !s.valid(g)) return;
@@ -388,15 +303,21 @@ class _ZazaState extends ConsumerState<ZazaPanel> with WidgetsBindingObserver {
         await say(e.message ?? 'راجع صياغة الرسالة وأعد المحاولة.', private: true);
         return;
       }
-      final fallbackMsg = const {
-        'resource-exhausted': 'تم بلوغ حد الطلبات السحابية مؤقتًا.',
-        'not-found': 'وظيفة المساعد الذكي (zazaAssist) غير منشورة بعد على الخادم.',
-        'failed-precondition': 'تحقق من مفتاح GEMINI_API_KEY وتوفر النموذج في الخادم.',
-        'deadline-exceeded': 'استغرق الرد وقتًا طويلًا. أعد المحاولة.',
-        'permission-denied': 'تحقق من صلاحية حساب المتجر.',
-      }[e.code] ??
-          'تعذّر الاتصال بخدمة Gemini حاليًا.';
-      await _fallbackOrError(raw, fallbackMsg);
+      if (e.code == 'unavailable' || e.code == 'deadline-exceeded') {
+        await _fallbackOrError(raw, 'تعذّر الوصول للخادم السحابي حاليًا.');
+        return;
+      }
+      final errMsg = e.message?.trim();
+      final msg = (errMsg != null && errMsg.isNotEmpty)
+          ? errMsg
+          : (const {
+                'resource-exhausted': 'تم بلوغ حد الطلبات السحابية مؤقتًا. انتظر لحظة وأعد المحاولة.',
+                'not-found': 'وظيفة المساعد الذكي (zazaAssist) غير منشورة بعد على الخادم.',
+                'failed-precondition': 'تحقق من مفتاح GEMINI_API_KEY وتوفر النموذج في الخادم.',
+                'permission-denied': 'تحقق من صلاحية حساب المتجر.',
+              }[e.code] ??
+              'تعذّر الاتصال بخدمة Gemini حاليًا.');
+      await say(msg, private: true);
     } catch (_) {
       if (!active || !s.valid(g)) return;
       await _fallbackOrError(raw, 'تعذّر الاتصال بخدمة Gemini حاليًا.');
@@ -407,7 +328,7 @@ class _ZazaState extends ConsumerState<ZazaPanel> with WidgetsBindingObserver {
     await respond(raw, approved: false);
     if (!active) return;
     if (answer == _scopeReply) {
-      await say('$cloudMessage يمكنك استخدام الأوامر المحلية للمتجر مثل «كم إجمالي السلة؟» أو «ملخص ورديتي».', private: true);
+      await say('$cloudMessage تأكد من الاتصال بالإنترنت أو استخدم أوامر المتجر المباشرة.', private: true);
     }
   }
 
@@ -472,11 +393,8 @@ class _ZazaState extends ConsumerState<ZazaPanel> with WidgetsBindingObserver {
         if (!active) return;
         setState(() {
           economy = pref != 'online';
-          speaking = widget.voice;
         });
-      } catch (_) {
-        speaking = widget.voice;
-      }
+      } catch (_) {}
       if (!active) return;
       if (widget.voice) {
         await listen();
@@ -487,11 +405,9 @@ class _ZazaState extends ConsumerState<ZazaPanel> with WidgetsBindingObserver {
   }
 
   void cancelVoice() {
-    reading++;
     session++;
     listening = false;
     if (mic.isListening) unawaited(mic.cancel());
-    speaker.stop();
   }
 
   @override
@@ -525,7 +441,7 @@ class _ZazaState extends ConsumerState<ZazaPanel> with WidgetsBindingObserver {
     setState(() {
       listening = false;
       answer = economy
-          ? 'تعذّر الاستماع محليًا. تأكد من إذن الميكروفون ودعم العربية، أو بدّل وضع الصوت واكتب طلبك.'
+          ? 'تعذّر الاستماع محليًا. تأكد من إذن الميكروفون ودعم العربية، أو بدّل وضع الاستماع واكتب طلبك.'
           : 'تعذّر سماع الطلب. راجع إذن الميكروفون والاتصال أو اكتب طلبك.';
     });
   }
@@ -540,7 +456,6 @@ class _ZazaState extends ConsumerState<ZazaPanel> with WidgetsBindingObserver {
       toast(context, 'أرسل النص أو امسحه قبل التسجيل.');
       return;
     }
-    reading++;
     final run = ++session;
     focus.unfocus();
     setState(() {
@@ -549,9 +464,6 @@ class _ZazaState extends ConsumerState<ZazaPanel> with WidgetsBindingObserver {
       route = '';
     });
     try {
-      try {
-        await speaker.stop();
-      } catch (_) {}
       if (!active || run != session) return;
       final ok = await mic.initialize(
         onError: (_) => receiver?.failVoice(),
@@ -614,14 +526,13 @@ class _ZazaState extends ConsumerState<ZazaPanel> with WidgetsBindingObserver {
     }
   }
 
+  /// Text-only output: Zaza listens and writes replies, never speaks out loud.
   Future<void> say(String message, {String link = '', bool private = false}) async {
     if (!active) return;
     setState(() {
       answer = message;
       route = link;
     });
-    if (!speaking || private) return;
-    await _speakText(message);
   }
 
   void editRequest(String text) {
@@ -636,6 +547,17 @@ class _ZazaState extends ConsumerState<ZazaPanel> with WidgetsBindingObserver {
     focus.requestFocus();
   }
 
+  void _scrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !scroll.hasClients) return;
+      scroll.animateTo(
+        scroll.position.maxScrollExtent,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOut,
+      );
+    });
+  }
+
   Future<void> submit(String raw, {CartItem? choice, bool approved = false}) async {
     if (!active || listening || thinking || raw.trim().isEmpty) return;
     focus.unfocus();
@@ -645,29 +567,24 @@ class _ZazaState extends ConsumerState<ZazaPanel> with WidgetsBindingObserver {
       thinking = true;
       route = '';
     });
+    _scrollToBottom();
     try {
-      reading++;
-      // A missing speech engine must not disable typed commands.
-      try {
-        await speaker.stop();
-      } catch (_) {}
       if (!active) return;
-
       final q = _normal(raw);
-      final isInteractiveFollowup = choice != null ||
+      final isExplicitSelection = choice != null ||
           approved ||
-          (pending.isNotEmpty && choices.isNotEmpty) ||
+          (pending.isNotEmpty && choices.isNotEmpty && (_choiceNumber(q) != null || const {'الغا', 'الغ', 'لا', 'وقف', 'خلاص', 'كنسل'}.contains(q))) ||
           (plan.isNotEmpty && const {'اعتمد الاضافه', 'اضف المقترح', 'ضيف المقترح', 'اعتمد المقترح', 'الغا', 'الغ', 'لا', 'وقف', 'خلاص', 'كنسل'}.contains(q)) ||
           (stockOptions.isNotEmpty && _choiceNumber(q) != null) ||
           q == 'تراجع' ||
           q == 'رجع السله' ||
           q == 'الغ اخر تعديل';
 
-      if (isInteractiveFollowup || s.offline) {
+      if (isExplicitSelection) {
         await respond(raw, choice: choice, approved: approved);
         if (active && answer.isNotEmpty) {
           conversation.add({'q': raw.trim(), 'a': answer});
-          if (conversation.length > 8) conversation.removeAt(0);
+          if (conversation.length > 10) conversation.removeAt(0);
         }
       } else {
         await _askGemini(raw);
@@ -682,7 +599,7 @@ class _ZazaState extends ConsumerState<ZazaPanel> with WidgetsBindingObserver {
     } finally {
       if (mounted) {
         setState(() => thinking = false);
-        if (scroll.hasClients) scroll.jumpTo(0);
+        _scrollToBottom();
       }
     }
   }
@@ -692,8 +609,8 @@ class _ZazaState extends ConsumerState<ZazaPanel> with WidgetsBindingObserver {
     if (economy &&
         !await confirm(
           context,
-          'استخدام خدمة الصوت في الجهاز؟',
-          'قد ترسل خدمة النظام التسجيل إلى خوادمها لفهم العربية. يمكنك العودة لوضع التوفير في أي وقت.',
+          'استخدام خدمة التعرف الصوتي السحابية؟',
+          'قد ترسل خدمة الاستماع في الجهاز التسجيل الصوتي لتحويله إلى نص بدقة أعلى للهجة. زازا يرد كتابةً فقط.',
           action: 'موافق',
         )) return;
     if (!active) return;
@@ -728,11 +645,13 @@ class _ZazaState extends ConsumerState<ZazaPanel> with WidgetsBindingObserver {
                       'cart': 'عرض السلة',
                       'invoices': 'السجل',
                     }[route];
+    final showPendingAnswer = conversation.isEmpty || (heard.isNotEmpty && conversation.last['q'] != heard);
+
     return AnimatedPadding(
       duration: const Duration(milliseconds: 150),
       padding: EdgeInsets.only(bottom: keyboard),
       child: FractionallySizedBox(
-        heightFactor: keyboard > 0 ? 1 : .85,
+        heightFactor: keyboard > 0 ? 1 : .88,
         child: SafeArea(
           top: false,
           child: Column(
@@ -750,12 +669,24 @@ class _ZazaState extends ConsumerState<ZazaPanel> with WidgetsBindingObserver {
                     const SizedBox(width: 8),
                     const Text('zaza', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900)),
                     const SizedBox(width: 4),
-                    const Icon(Icons.star_rounded, size: 14, color: gold),
+                    const Icon(Icons.auto_awesome_rounded, size: 15, color: gold),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: mint.withValues(alpha: .14),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        'استماع + كتابة',
+                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: c.isDark ? mint : pine),
+                      ),
+                    ),
                     const Spacer(),
-                    IconButton(tooltip: 'الصوت واللهجة', onPressed: locked ? null : _audioSettings, icon: const Icon(Icons.tune_rounded)),
+                    IconButton(tooltip: 'إعدادات الاستماع واللهجة', onPressed: locked ? null : _listenSettings, icon: const Icon(Icons.tune_rounded)),
                     if (conversation.isNotEmpty)
                       IconButton(
-                        tooltip: 'مسح المحادثة',
+                        tooltip: 'محادثة جديدة',
                         icon: const Icon(Icons.delete_outline_rounded),
                         onPressed: locked
                             ? null
@@ -769,7 +700,7 @@ class _ZazaState extends ConsumerState<ZazaPanel> with WidgetsBindingObserver {
                                   focusItem = null;
                                   heard = '';
                                   route = '';
-                                  answer = 'تم مسح الحوار. كيف أساعدك الآن؟';
+                                  answer = 'تم بدء محادثة جديدة. اسمعك وأكتب لك الرد هنا!';
                                 });
                               },
                       ),
@@ -779,19 +710,6 @@ class _ZazaState extends ConsumerState<ZazaPanel> with WidgetsBindingObserver {
                         onPressed: locked ? null : clearPreferences,
                         icon: const Icon(Icons.history_toggle_off_rounded),
                       ),
-                    IconButton(
-                      tooltip: speaking ? 'كتم الصوت' : 'نطق الإجابة',
-                      icon: Icon(speaking ? Icons.volume_up_outlined : Icons.volume_off_outlined),
-                      onPressed: () {
-                        setState(() => speaking = !speaking);
-                        if (!speaking) {
-                          reading++;
-                          speaker.stop();
-                        } else if (answer.isNotEmpty && !locked) {
-                          unawaited(_speakText(answer));
-                        }
-                      },
-                    ),
                     IconButton(onPressed: () => Navigator.pop(c), icon: const Icon(Icons.close)),
                   ],
                 ),
@@ -799,68 +717,32 @@ class _ZazaState extends ConsumerState<ZazaPanel> with WidgetsBindingObserver {
               Expanded(
                 child: ListView(
                   controller: scroll,
-                  padding: const EdgeInsets.fromLTRB(20, 6, 20, 8),
+                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
                   children: [
-                    if (keyboard == 0 && (listening || (heard.isEmpty && input.text.isEmpty && conversation.isEmpty)))
+                    if (keyboard == 0 && (listening || (conversation.isEmpty && heard.isEmpty && input.text.isEmpty)))
                       Center(child: _VoiceRing(on: listening)),
-                    if (heard.isNotEmpty)
-                      Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 16),
-                          decoration: BoxDecoration(color: mint.withValues(alpha: .13), borderRadius: BorderRadius.circular(19)),
-                          child: Text(heard),
+                    if (conversation.isEmpty && !listening) ...[
+                      _ZazaMessageBubble(text: answer, thinking: thinking),
+                    ] else ...[
+                      for (final pair in conversation) ...[
+                        _UserMessageBubble(text: pair['q']!),
+                        const SizedBox(height: 8),
+                        _ZazaMessageBubble(text: pair['a']!, thinking: false),
+                        const SizedBox(height: 12),
+                      ],
+                      if (showPendingAnswer && (listening || thinking || heard.isNotEmpty)) ...[
+                        if (heard.isNotEmpty) ...[
+                          _UserMessageBubble(text: heard),
+                          const SizedBox(height: 8),
+                        ],
+                        _ZazaMessageBubble(
+                          text: listening ? 'أسمعك… تكلّم الآن وسأكتب لك الرد.' : answer,
+                          thinking: thinking,
+                          listening: listening,
                         ),
-                      ),
-                    const SizedBox(height: 12),
-                    Semantics(
-                      liveRegion: true,
-                      child: AnimatedSize(
-                        alignment: Alignment.topCenter,
-                        duration: MediaQuery.disableAnimationsOf(c) ? Duration.zero : const Duration(milliseconds: 160),
-                        child: Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(
-                            color: c.bgCard,
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(color: mint.withValues(alpha: .18)),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Icon(Icons.auto_awesome_rounded, size: 18, color: c.isDark ? mint : pine),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      listening
-                                          ? 'أسمعك…'
-                                          : thinking
-                                              ? 'أفكّر…'
-                                              : 'زازا',
-                                      style: TextStyle(fontWeight: FontWeight.w800, color: c.isDark ? mint : pine),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              if (!listening) ...[
-                                const SizedBox(height: 10),
-                                if (thinking)
-                                  const LinearProgressIndicator(minHeight: 2)
-                                else
-                                  SelectableText(
-                                    answer,
-                                    style: TextStyle(color: c.textPrimary, fontSize: 16, fontWeight: FontWeight.w500, height: 1.65),
-                                  ),
-                              ],
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
+                      ],
+                    ],
+                    const SizedBox(height: 10),
                     if (!locked) ...[
                       for (final (index, i) in choices.indexed)
                         tile(
@@ -910,36 +792,24 @@ class _ZazaState extends ConsumerState<ZazaPanel> with WidgetsBindingObserver {
                           icon: const Icon(Icons.undo),
                           label: const Text('تراجع عن آخر تعديل للسلة'),
                         ),
-                      if (conversation.length > 1) ...[
-                        const SizedBox(height: 8),
-                        for (final pair in conversation.reversed.skip(1))
-                          ExpansionTile(
-                            title: Text(pair['q']!, maxLines: 1, overflow: TextOverflow.ellipsis),
-                            children: [
-                              Padding(
-                                padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                                child: SelectableText(pair['a']!),
-                              ),
-                            ],
+                      if (conversation.isEmpty && heard.isEmpty && input.text.isEmpty) ...[
+                        if (s.own)
+                          TextButton.icon(
+                            icon: const Icon(Icons.playlist_add_rounded),
+                            label: const Text('جرّب كتابة قائمة مشتريات'),
+                            onPressed: () => editRequest('كرتونين حليب و٣ علب تونة'),
                           ),
-                      ],
-                      if (heard.isEmpty && s.own && input.text.isEmpty)
-                        TextButton.icon(
-                          icon: const Icon(Icons.playlist_add_rounded),
-                          label: const Text('جرّب كتابة قائمة مشتريات'),
-                          onPressed: () => editRequest('كرتونين حليب و٣ علب تونة'),
-                        ),
-                      if (heard.isEmpty && input.text.isEmpty)
                         Wrap(
                           alignment: WrapAlignment.center,
                           spacing: 6,
                           children: [
                             for (final q in s.own
-                                ? const ['ملخص ورديتي', 'كم ربحت اليوم؟', 'إيش ناقص؟', 'كم إجمالي السلة؟', 'قيمة المخزون', 'وين طلبي؟']
+                                ? const ['ملخص ورديتي', 'كم ربحت اليوم؟', 'إيش ناقص؟', 'رشح لي منتجات للسلة', 'كم إجمالي السلة؟', 'وين طلبي؟']
                                 : const ['ملخص ورديتي', 'كيف أبيع بالكاشير؟', 'إيش ناقص؟'])
                               ActionChip(label: Text(q), onPressed: () => submit(q)),
                           ],
                         ),
+                      ],
                     ],
                   ],
                 ),
@@ -948,7 +818,7 @@ class _ZazaState extends ConsumerState<ZazaPanel> with WidgetsBindingObserver {
                 TextButton.icon(
                   onPressed: locked ? null : toggleMode,
                   icon: Icon(economy ? Icons.data_saver_on : Icons.language, size: 17),
-                  label: Text(economy ? 'توفير البيانات • صوت محلي' : 'صوت الجهاز • قد يستخدم الإنترنت'),
+                  label: Text(economy ? 'استماع محلي • توفير البيانات' : 'استماع سحابي • دقة أعلى للهجة'),
                 ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(14, 2, 14, 12),
@@ -963,7 +833,7 @@ class _ZazaState extends ConsumerState<ZazaPanel> with WidgetsBindingObserver {
                         onSubmitted: (v) => submit(v),
                         textInputAction: TextInputAction.send,
                         decoration: InputDecoration(
-                          hintText: 'اسأل زازا أو اطلب إضافة للسلة…',
+                          hintText: 'اكتب طلبك أو اضغط الميكروفون للتحدث…',
                           counterText: '',
                           filled: true,
                           fillColor: c.bgCard,
@@ -978,7 +848,7 @@ class _ZazaState extends ConsumerState<ZazaPanel> with WidgetsBindingObserver {
                     ),
                     const SizedBox(width: 8),
                     IconButton.filled(
-                      tooltip: listening ? 'إنهاء الكلام' : 'تحدث',
+                      tooltip: listening ? 'إنهاء الكلام' : 'استمع لصوتي',
                       iconSize: 28,
                       padding: const EdgeInsets.all(14),
                       style: IconButton.styleFrom(backgroundColor: listening ? Colors.red.shade700 : pine),
@@ -988,6 +858,89 @@ class _ZazaState extends ConsumerState<ZazaPanel> with WidgetsBindingObserver {
                   ],
                 ),
               ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _UserMessageBubble extends StatelessWidget {
+  final String text;
+  const _UserMessageBubble({required this.text});
+  @override
+  Widget build(BuildContext context) {
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: Container(
+        constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.78),
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 15),
+        decoration: BoxDecoration(
+          color: mint.withValues(alpha: .16),
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: SelectableText(
+          text,
+          style: TextStyle(color: context.textPrimary, fontSize: 15, fontWeight: FontWeight.w600, height: 1.5),
+        ),
+      ),
+    );
+  }
+}
+
+class _ZazaMessageBubble extends StatelessWidget {
+  final String text;
+  final bool thinking;
+  final bool listening;
+  const _ZazaMessageBubble({
+    required this.text,
+    required this.thinking,
+    this.listening = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      liveRegion: true,
+      child: AnimatedSize(
+        alignment: Alignment.topCenter,
+        duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds: 160),
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(15),
+          decoration: BoxDecoration(
+            color: context.bgCard,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: mint.withValues(alpha: .22)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.auto_awesome_rounded, size: 17, color: context.isDark ? mint : pine),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      listening
+                          ? 'أسمعك…'
+                          : thinking
+                              ? 'زازا يفكّر…'
+                              : 'زازا',
+                      style: TextStyle(fontWeight: FontWeight.w800, color: context.isDark ? mint : pine),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              if (thinking)
+                const LinearProgressIndicator(minHeight: 2)
+              else
+                SelectableText(
+                  text,
+                  style: TextStyle(color: context.textPrimary, fontSize: 15.5, fontWeight: FontWeight.w500, height: 1.65),
+                ),
             ],
           ),
         ),
@@ -1024,11 +977,11 @@ class _RingState extends State<_VoiceRing> with SingleTickerProviderStateMixin {
         builder: (_, __) {
           final t = widget.on ? pulse.value : .15;
           return SizedBox(
-            height: 146,
+            height: 132,
             child: Center(
               child: Container(
-                height: 98 + t * 14,
-                width: 98 + t * 14,
+                height: 90 + t * 14,
+                width: 90 + t * 14,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   boxShadow: [BoxShadow(color: mint.withValues(alpha: .13 + .14 * t), blurRadius: 24, spreadRadius: 5 * t)],
@@ -1038,7 +991,7 @@ class _RingState extends State<_VoiceRing> with SingleTickerProviderStateMixin {
                     colors: [Color(0xff6ef4ba), Color(0xff119775), Color(0xff044336)],
                   ),
                 ),
-                child: const Icon(Icons.graphic_eq_rounded, size: 50, color: Colors.white),
+                child: const Icon(Icons.graphic_eq_rounded, size: 46, color: Colors.white),
               ),
             ),
           );

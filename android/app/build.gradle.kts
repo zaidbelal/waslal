@@ -20,7 +20,9 @@ val localProperties = Properties().apply {
 }
 val mapsApiKey = providers.environmentVariable("MAPS_API_KEY").orNull
     ?.takeIf { it.isNotBlank() }
-    ?: localProperties.getProperty("MAPS_API_KEY", "")
+    ?: localProperties.getProperty("MAPS_API_KEY")
+        ?.takeIf { it.isNotBlank() }
+    ?: localProperties.getProperty("google.maps.api.key", "")
 
 android {
     namespace = "com.zaidsalaapp.sala"
