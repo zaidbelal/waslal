@@ -20,6 +20,7 @@ Future<String?> scan(BuildContext context) async {
                           c.mounted &&
                           ModalRoute.of(c)?.isCurrent == true) {
                         read = true;
+                        unawaited(HapticFeedback.selectionClick());
                         Navigator.pop(c, code);
                       }
                     }),
@@ -47,24 +48,27 @@ class _RegisterState extends State<Register> {
   Shop get s => widget.shop;
   final basket = <String, int>{};
   final search = TextEditingController();
+  Timer? _scanDelay;
   String query = '';
   bool saving = false;
   @override
   void dispose() {
+    _scanDelay?.cancel();
     search.dispose();
     super.dispose();
   }
 
   void add(RowData item, int delta) {
     final key = item['id'] as String;
-    if (saving) return;
+    if (saving || s.busy || !s.opened) return;
     final n = (basket[key] ?? 0) + delta;
+    if (n>100000) {toast(context,'الحد الأقصى 100,000 وحدة للصنف');return;}
     if (delta > 0 && val(item['price']) <= 0) {
       toast(context, 'حدّد سعر بيع الصنف في المخزون أولًا');
       return;
     }
     if (delta > 0 && n > s.available(item)) {
-      toast(context, 'لا تكفي الكمية المتاحة');
+      toast(context, 'المتاح ${s.available(item)} وحدة فقط');
       return;
     }
     setState(() {
@@ -88,11 +92,12 @@ class _RegisterState extends State<Register> {
     }
   }
 
-  Future<void> pickUnits(RowData item, {int pieces=0, int packs=0}) async {
+  Future<void> pickUnits(RowData item, {int pieces=0, int packs=0, bool editing=false}) async {
     if (saving || !s.opened || s.busy) return;
     final g=s.generation, shift=s.shift['id'], id=item['id'];
     final per=packSize(item), price=val(item['price']);
-    final left=s.available(item)-(basket[id]??0);
+    final reserved=editing?0:(basket[id]??0);
+    final left=s.available(item)-reserved;
     if (price<=0) {
       if (s.own) {
         await editStock(context,s,item:item);
@@ -115,34 +120,83 @@ class _RegisterState extends State<Register> {
     }
     if (packs>0 && per==1) { toast(context,'سعة الكرتون غير محددة'); return; }
     final cost=averageCost(item);
-    final qty=await showDialog<int>(context:context,builder:(ctx) {
-      String single='$pieces', box='$packs';
-      return StatefulBuilder(builder:(ctx,update) {
-        int parse(String v)=>v.trim().isEmpty ? 0 : int.tryParse(digits(v))??-1;
-        final a=parse(single), b=parse(box), n=a+b*per;
-        final ok=a>=0 && b>=0 && n>0 && n<=left && n+(basket[id]??0)<=100000;
-        Widget amountField(String label,String initial,ValueChanged<String> change) =>
-            Padding(padding:const EdgeInsets.only(top:12),child:TextFormField(
-              initialValue:initial, keyboardType:TextInputType.number,maxLength:6,
-              decoration:InputDecoration(counterText:'',labelText:label,border:const OutlineInputBorder()),
-              onChanged:(v)=>update(()=>change(v))));
-        return AlertDialog(scrollable:true,title:Text(item['name']),content:Column(
-          crossAxisAlignment:CrossAxisAlignment.start,mainAxisSize:MainAxisSize.min,children:[
-          Text('متاح للإضافة • ${packBalance(item,left)}'),
-          Text('بيع الوحدة ${money(price)} ر.ي'),
-          if(s.own) Text('آخر شراء للوحدة ${money(item['purchase'])} • المتوسط ${money(cost)} ر.ي'),
-          if(per>1) amountField('${item['pack']} × $per • ${money(price*per)} ر.ي',box,(v)=>box=v),
-          amountField('${item['unit']} مفردة',single,(v)=>single=v),
-          const SizedBox(height:12),
-          Text(ok?'$n ${item['unit']} • ${money(n*price)} ر.ي':'راجع الكمية والرصيد المتاح'),
-          if(s.own && price<cost) const Text('تنبيه • سعر البيع أقل من التكلفة'),
-        ]),actions:[
-          TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('إلغاء')),
-          if(s.own) TextButton(onPressed:()=>Navigator.pop(ctx,-1),child:const Text('تعديل السعر')),
-          FilledButton(onPressed:ok?()=>Navigator.pop(ctx,n):null,child:const Text('إضافة للفاتورة'))
-        ]);
+    final qty=await showModalBottomSheet<int>(
+      context:context,isScrollControlled:true,useSafeArea:true,showDragHandle:true,
+      builder:(ctx){
+        int factor=packs>0?per:1;
+        String text=packs>0?'$packs':pieces>0?'$pieces':'';
+        int extra=packs>0?pieces:0;
+        int revision=0;
+        return StatefulBuilder(builder:(ctx,update){
+          final count=int.tryParse(digits(text))??0;
+          final n=count*factor+extra;
+          final allowed=math.min(left,100000-reserved);
+          final ok=count>0 && n<=allowed;
+          final value=val(item['value']), stock=val(item['qty']);
+          final estimated=stock>0 && ok?
+              ((BigInt.from(value)*BigInt.from(n)+BigInt.from(stock~/2))~/BigInt.from(stock)).toInt():cost*n;
+          void setCount(int next)=>update((){
+            text=next<1?'':'$next';
+            revision++;
+          });
+          void unit(int size)=>update((){
+            if(size==factor)return;
+            factor=size;
+            text='';extra=0;revision++;
+          });
+          return SafeArea(child:SingleChildScrollView(
+            padding:EdgeInsets.fromLTRB(18,0,18,14+MediaQuery.viewInsetsOf(ctx).bottom),
+            child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,mainAxisSize:MainAxisSize.min,children:[
+              Row(children:[
+                _photo(item),
+                const SizedBox(width:12),
+                Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+                  Text(item['name'],style:const TextStyle(fontWeight:FontWeight.w800,fontSize:18)),
+                  Text('المتاح • ${packBalance(item,left)}'),
+                ])),
+                IconButton(tooltip:'إلغاء',onPressed:()=>Navigator.pop(ctx),icon:const Icon(Icons.close))
+              ]),
+              const SizedBox(height:12),
+              Wrap(spacing:10,children:[
+                ChoiceChip(label:Text('${item["unit"]} • ${money(price)} ر.ي'),selected:factor==1,onSelected:(_)=>unit(1)),
+                if(per>1) ChoiceChip(label:Text('${_packName(item)} × $per • ${money(price*per)} ر.ي'),
+                  selected:factor==per,onSelected:(_)=>unit(per))
+              ]),
+              if(s.own) Text('متوسط شراء الوحدة ${money(cost)} ر.ي',style:TextStyle(color:ctx.textSecondary)),
+              const SizedBox(height:12),
+              Row(children:[
+                IconButton.filled(tooltip:'زيادة',onPressed:n+factor<=allowed?()=>setCount(count+1):null,
+                  icon:const Icon(Icons.add_rounded)),
+                Expanded(child:_Entry(key:ValueKey(revision),initial:text,
+                  keyboardType:TextInputType.number,textAlign:TextAlign.center,
+                  style:const TextStyle(fontSize:21,fontWeight:FontWeight.bold),
+                  inputFormatters:[FilteringTextInputFormatter.allow(RegExp(r'[0-9٠-٩۰-۹]')),LengthLimitingTextInputFormatter(6)],
+                  decoration:InputDecoration(hintText:'الكمية',labelText:factor==1?'عدد الوحدات':'عدد العبوات',
+                    border:OutlineInputBorder(borderRadius:BorderRadius.circular(16))),
+                  onChanged:(v)=>update(()=>text=v))),
+                IconButton.filledTonal(tooltip:'إنقاص',onPressed:count>0?()=>setCount(count-1):null,
+                  icon:const Icon(Icons.remove_rounded))
+              ]),
+              Wrap(alignment:WrapAlignment.center,spacing:9,children:[
+                for(final x in [1,2,5,10]) ActionChip(label:Text('$x'),
+                  onPressed:x*factor+extra<=allowed?()=>setCount(x):null)
+              ]),
+              if(extra>0) TextButton(onPressed:()=>update(()=>extra=0),child:Text('مع $extra حبات إضافية • إزالة الحبات')),
+              if(ok)...[
+                line(ctx,'$n ${item["unit"]} • الإجمالي','${money(n*price)} ر.ي'),
+                if(s.own) line(ctx,'التكلفة التقديرية',money(estimated)),
+                if(s.own) line(ctx,'إجمالي الربح التقديري','${money(n*price-estimated)} ر.ي',
+                  accent:n*price<estimated?gold:ctx.isDark?mint:pine),
+                Text('المتبقي بعد الفاتورة • ${packBalance(item,left-n)}'),
+              ] else if(text.isNotEmpty)
+                Text(count==0?'أدخل كمية أكبر من صفر':'الكمية تتجاوز المتاح أو حد الفاتورة',style:TextStyle(color:Theme.of(ctx).colorScheme.error)),
+              const SizedBox(height:14),
+              action(editing?'حفظ الكمية':'إضافة إلى الفاتورة',editing?Icons.check:Icons.add_shopping_cart_rounded,ok?()=>Navigator.pop(ctx,n):null),
+              if(s.own) TextButton(onPressed:()=>Navigator.pop(ctx,-1),child:const Text('تعديل سعر البيع')),
+            ])));
+        });
       });
-    });
+
     if(!mounted || qty==null || !s.valid(g) || !s.opened || s.shift['id']!=shift) return;
     final current=s.catalog.where((i)=>i['id']==id).firstOrNull;
     if(current==null || val(current['price'])!=price || packSize(current)!=per) {
@@ -152,26 +206,66 @@ class _RegisterState extends State<Register> {
     if(qty==-1 && s.own) {
       await editStock(context,s,item:current);
     } else if(qty>0) {
-      add(current,qty);
+      add(current,editing?qty-(basket[id]??0):qty);
     }
   }
 
   Future<void> barcode() async {
-    final code = await scan(context);
-    if (!mounted || code == null) return;
-    final match = s.catalog.where((p) => p['barcode'] == code).firstOrNull;
-    if (match != null) {
-      await pickUnits(match);
-      return;
-    }
-    if (s.own &&
-        await confirm(
-            context, 'باركود جديد', 'إضافة صنف خاص بمتجرك بهذا الباركود؟',
-            action: 'إضافة صنف')) {
-      if (mounted) await editStock(context, s, barcode: code);
-    } else if (mounted) {
-      toast(context, 'الباركود غير موجود في المخزون');
-    }
+    final g=s.generation;
+    final code=await scan(context);
+    if(mounted && code!=null && s.valid(g)) await _lookup(code,canLink:true);
+  }
+  bool finding=false;
+  Future<void> _lookup(String raw,{bool canLink=false}) async {
+    if(finding || saving || !mounted || !s.opened)return;
+    final code=digits(raw),g=s.generation;
+    if(code.isEmpty)return;
+    finding=true;
+    try{
+      final matches=s.catalog.where((i)=>_matchCode(i,code)).toList();
+      if(matches.isNotEmpty){
+        final item=matches.length==1?matches.single:await _chooseProduct(matches,'اختر العبوة الصحيحة');
+        if(item!=null && mounted && s.valid(g)){
+          search.clear();
+          setState(()=>query='');
+          await pickUnits(item);
+        }
+        return;
+      }
+      if(!canLink)return;
+      if(!s.own){toast(context,'اطلب من المالك ربط الباركود بالصنف');return;}
+      final choice=await showModalBottomSheet<int>(context:context,showDragHandle:true,
+        builder:(ctx)=>SafeArea(child:Column(mainAxisSize:MainAxisSize.min,children:[
+          heading('باركود غير مرتبط • $code'),
+          if(s.catalog.isNotEmpty)ListTile(leading:const Icon(Icons.link),title:const Text('ربطه بصنف موجود'),onTap:()=>Navigator.pop(ctx,1)),
+          ListTile(leading:const Icon(Icons.add_box_outlined),title:const Text('إضافة صنف جديد'),onTap:()=>Navigator.pop(ctx,2))
+        ])));
+      if(!mounted || choice==null || !s.valid(g) || !s.own)return;
+      final item=choice==1?await _chooseProduct(s.catalog,'اختر الصنف لربطه بالباركود'):null;
+      if(!mounted || !s.valid(g) || (choice==1 && item==null))return;
+      if(item!=null && (item['barcode']??'').toString().isNotEmpty){
+        if(!await confirm(context,'استبدال الباركود اليدوي؟','سيحل $code محل ${item["barcode"]} لهذا الصنف.') || !mounted || !s.valid(g))return;
+      }
+      await editStock(context,s,item:item,barcode:code);
+    }finally{finding=false;}
+  }
+
+  Future<RowData?> _chooseProduct(List<RowData> list,String title){
+    String term='';
+    return showModalBottomSheet<RowData>(context:context,useSafeArea:true,isScrollControlled:true,
+      builder:(ctx)=>StatefulBuilder(builder:(ctx,update){
+        final visible=list.where((i)=>_normal(i['name']).contains(_normal(term))).toList();
+        return FractionallySizedBox(heightFactor:.82,child:Padding(
+          padding:EdgeInsets.fromLTRB(16,8,16,MediaQuery.viewInsetsOf(ctx).bottom),
+          child:Column(children:[heading(title),
+            TextField(decoration:const InputDecoration(hintText:'ابحث باسم المنتج'),onChanged:(v)=>update(()=>term=v)),
+            Expanded(child:ListView.builder(itemCount:visible.length,itemBuilder:(_,index){
+              final i=visible[index];
+              return ListTile(leading:_photo(i),title:Text(i['name']),subtitle:Text('${packBalance(i,s.available(i))} • ${money(i["price"])} ر.ي'),
+                onTap:()=>Navigator.pop(ctx,i));
+            }))
+          ])));
+      }));
   }
 
   Future<RowData?> pickCustomer() async {
@@ -302,8 +396,8 @@ class _RegisterState extends State<Register> {
                           Column(mainAxisSize: MainAxisSize.min, children: [
                         line(ctx, 'المطلوب', '${money(total)} ر.ي'),
                         const SizedBox(height: 14),
-                        TextFormField(
-                            initialValue: input,
+                        _Entry(
+                            initial: input,
                             autofocus: true,
                             keyboardType: const TextInputType.numberWithOptions(
                                 decimal: true),
@@ -336,6 +430,15 @@ class _RegisterState extends State<Register> {
         paid = result;
       }
       if (!mounted || store != s.scope || shift != s.shift['id']) return;
+      final live={for(final i in s.catalog)i['id']:i};
+      for(final item in items){
+        final latest=live[item['id']];
+        if(latest==null || latest['price']!=item['price'] ||
+            basket[item['id']]!>s.available(latest) || !s.opened){
+          toast(context,'تغيّر السعر أو الرصيد. راجع الفاتورة قبل التأكيد.');
+          return;
+        }
+      }
       final body = {
         'shift': shift,
         'customer': customer?['id'] ?? '',
@@ -379,10 +482,10 @@ class _RegisterState extends State<Register> {
             !basket.containsKey(i['id']) &&
             (key.isEmpty ||
                 ArabicNormalizer.normalize(i['name']).contains(key) ||
-                i['barcode'] == digits(query)))
+                _matchCode(i,query)))
         .toList();
     if (query.trim().isEmpty && s.own) {
-      final best = rows(s.data['best']).map((e) => e['id']).toList();
+      final best = rows(s.data['best']).map((e) => e['id']).toSet();
       final hits = {for (final i in found) if (best.contains(i['id'])) i['id']: i};
       found.removeWhere((i) => hits.containsKey(i['id']));
       found.insertAll(0, best.map((id) => hits[id]).whereType<RowData>());
@@ -391,19 +494,27 @@ class _RegisterState extends State<Register> {
     final total =
         selected.fold<int>(0, (n, i) => n + val(i['price']) * basket[i['id']]!);
     final missing=key.isNotEmpty && found.isEmpty && !selected.any((i)=>
-        ArabicNormalizer.normalize(i['name']).contains(key) || i['barcode']==digits(query));
+        ArabicNormalizer.normalize(i['name']).contains(key) || _matchCode(i,query));
     final units=basket.values.fold<int>(0,(a,b)=>a+b);
     final disabled = total <= 0 || saving || s.busy;
     return PopScope(
         canPop: basket.isEmpty && !saving,
         onPopInvokedWithResult: (didPop, _) async {
-          if (!didPop &&
-              !saving &&
-              await confirm(c, 'مغادرة الكاشير',
-                  'سيُحذف محتوى الفاتورة غير المؤكدة فقط.') &&
-              c.mounted) {
-            Navigator.of(c).pop();
-          }
+          if(didPop || saving)return;
+          final g=s.generation, sid=s.shift['id'];
+          final keep=await showDialog<bool>(context:c,builder:(ctx)=>AlertDialog(
+            title:const Text('الفاتورة لم تُعتمد'),
+            content:Text(s.drafts.length>=12?'قائمة المعلّقات ممتلئة. عد للفاتورة أو احذفها.':
+              'يمكن استكمالها من المعلّقات خلال هذه الجلسة، قبل إغلاق الوردية.'),
+            actions:[
+              TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('رجوع')),
+              TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('حذف الفاتورة')),
+              if(s.drafts.length<12)FilledButton(onPressed:()=>Navigator.pop(ctx,true),
+                child:const Text('تعليق وخروج'))
+            ]));
+          if(!c.mounted || keep==null || !s.valid(g) || s.shift['id']!=sid || saving)return;
+          if(keep){park();if(basket.isNotEmpty)return;}
+          Navigator.of(c).pop();
         },
         child: Scaffold(
             backgroundColor: c.bgPage,
@@ -423,6 +534,8 @@ class _RegisterState extends State<Register> {
             ]),
             body: SafeArea(
                 child: ListView.builder(
+                    keyboardDismissBehavior:ScrollViewKeyboardDismissBehavior.onDrag,
+                    key:PageStorageKey('sale:${s.scope}:${key.isEmpty}'),
                     padding: const EdgeInsets.all(14),
                     itemCount: list.length + 1,
                     itemBuilder: (ctx, index) {
@@ -433,12 +546,12 @@ class _RegisterState extends State<Register> {
                               ...notices(c, s),
                               if(basket.isEmpty && key.isEmpty)...[
                                 _summary(c,Icons.point_of_sale_rounded,'الوردية مفتوحة',
-                                  '${s.roles["name"]??""} • ${val(s.shift["count"])} فاتورة في هذه الوردية'),
+                                  '${s.shift["openedByName"]??s.roles["name"]??""} • ${val(s.shift["count"])} فاتورة في هذه الوردية'),
                                 action('مسح باركود للبيع',Icons.qr_code_scanner_rounded,saving?null:barcode),
                                 _links(c,[
                                   ('المخزون',Icons.inventory_2_outlined,()=>go(c,'stock')),
                                   ('النواقص',Icons.playlist_add_check_rounded,()=>go(c,'needs')),
-                                  if(s.own && all.isEmpty) ('استلام وصال',Icons.move_to_inbox_outlined,()=>_inbound(c,s))
+                                  if(s.own && all.isEmpty) ('تحديث الرصيد',Icons.sync,()=>s.refresh())
                                 ])
                               ],
                               if (s.drafts.isNotEmpty)
@@ -446,7 +559,20 @@ class _RegisterState extends State<Register> {
                                     Icons.pending_actions, tap: saving ? null : restore),
                               TextField(
                                   controller: search,
-                                  onChanged: (t) => setState(() => query = t),
+                                  textInputAction:TextInputAction.search,
+                                  onSubmitted:(v){
+                                    _scanDelay?.cancel();
+                                    _lookup(v,canLink:RegExp(r'^[0-9]{6,48}$').hasMatch(digits(v)));
+                                  },
+                                  onChanged:(t){
+                                    _scanDelay?.cancel();
+                                    setState(()=>query=t);
+                                    if(RegExp(r'^[0-9]{6,48}$').hasMatch(digits(t))){
+                                      _scanDelay=Timer(const Duration(milliseconds:300),(){
+                                        if(mounted && query==t && ModalRoute.of(context)?.isCurrent==true) _lookup(t);
+                                      });
+                                    }
+                                  },
                                   decoration: InputDecoration(
                                       hintText: 'اسم الصنف أو الباركود',
                                       suffixIcon:query.isEmpty?null:IconButton(tooltip:'مسح البحث',
@@ -468,7 +594,7 @@ class _RegisterState extends State<Register> {
                                   })
                               else if(all.isEmpty)
                                 _empty(c,Icons.inventory_2_outlined,'أضف أول صنف للبيع',
-                                  s.own?'استلم طلبًا من وصال أو أضف بضاعة المورد وحدد سعر البيع.':'اطلب من المالك إضافة الأصناف.',
+                                  s.own?'تُضاف طلبات وصال عند التسليم. يمكنك أيضًا إضافة بضاعة مورد آخر.':'اطلب من المالك إضافة الأصناف.',
                                   label:s.own?'إضافة صنف من مورد':null,tap:s.own?()=>editStock(c,s):null),
                               if(list.isNotEmpty) heading(selected.isEmpty?'اختر أصناف البيع':'الفاتورة • ${selected.length} أصناف')
                             ]);
@@ -482,17 +608,25 @@ class _RegisterState extends State<Register> {
                             tile(
                                 c,
                                 i['name'],
-                                '${money(i['price'])} ر.ي / ${i['unit']}  •  متاح ${s.available(i)}' +
+                                '${money(i['price'])} ر.ي / ${i['unit']}  •  ${packBalance(i,s.available(i))}' +
                                     (qty > 0
                                         ? '\nالمجموع ${money(qty * val(i['price']))} ر.ي'
                                         : ''),
                                 qty > 0
                                     ? Icons.check_circle_outline
                                     : Icons.inventory_2_outlined,
-                                tap: () => pickUnits(i),
+                                leading:_photo(i),tap: () => pickUnits(i,pieces:qty,editing:qty>0),
                                 trailing: qty == 0
-                                    ? const Icon(Icons.add_circle_outline)
-                                    : Row(
+                                    ? IconButton.filledTonal(tooltip:'إضافة وحدة',
+                                        onPressed:saving || s.busy?null:(){
+                                          if(val(i['price'])>0 && s.available(i)>0){
+                                            add(i,1);
+                                            unawaited(HapticFeedback.selectionClick());
+                                          }else{pickUnits(i);}
+                                        },icon:const Icon(Icons.add_rounded))
+                                    : Flex(
+                                        direction: MediaQuery.sizeOf(c).width<380 || qty>=1000 ||
+                                            MediaQuery.textScalerOf(c).scale(14)>17 ? Axis.vertical : Axis.horizontal,
                                         mainAxisSize: MainAxisSize.min,
                                         children: [
                                             IconButton(
@@ -500,7 +634,7 @@ class _RegisterState extends State<Register> {
                                                 onPressed: () => add(i, -1),
                                                 icon: const Icon(Icons
                                                     .remove_circle_outline)),
-                                            Text('$qty'),
+                                            Text('$qty',style:const TextStyle(fontWeight:FontWeight.w800)),
                                             IconButton(
                                                 tooltip: 'إضافة',
                                                 onPressed: () => add(i, 1),
@@ -515,7 +649,15 @@ class _RegisterState extends State<Register> {
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 2),
                     color: c.bgCard,
                     child: Column(mainAxisSize: MainAxisSize.min, children: [
-                      line(c,'الإجمالي • $units وحدة', '${money(total)} ر.ي',accent:c.isDark?mint:pine),
+                      Row(children:[
+                        Expanded(child:Text('الإجمالي • $units وحدة')),
+                        Expanded(child:AnimatedSwitcher(
+                          duration:MediaQuery.disableAnimationsOf(c)?Duration.zero:const Duration(milliseconds:140),
+                          child:FittedBox(key:ValueKey(total),fit:BoxFit.scaleDown,
+                            child:Text('${money(total)} ر.ي',style:TextStyle(fontSize:24,
+                              color:c.isDark?mint:pine,fontWeight:FontWeight.w900)))))
+                      ]),
+                      if(saving)const LinearProgressIndicator(minHeight:2),
                       if(s.offline || s.queue.isNotEmpty)
                         const Text('تنتظر المبيعات تأكيد الخادم بعد المزامنة.',style:TextStyle(fontSize:12)),
                       if (s.roles['credit'] == true && val(s.data['deskVersion']) >= 2)

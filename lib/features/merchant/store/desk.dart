@@ -1,8 +1,8 @@
 part of 'shop.dart';
 
 const pine = Color(0xff07574c),
-    mint = Color(0xff17bf91),
-    gold = Color(0xffe5af57);
+    mint = Color(0xff35c58a),
+    gold = Color(0xfff5b942);
 const pages = <String, (String, IconData)>{
   'sale': ('الكاشير', Icons.point_of_sale_rounded),
   'ledger': ('الدفتر', Icons.auto_stories_outlined),
@@ -63,6 +63,52 @@ Future<bool> confirm(BuildContext c, String title, String message,
                       child: Text(action))
                 ])) ??
     false;
+class _Entry extends StatefulWidget {
+  final String initial;
+  final bool numeric, autofocus;
+  final int? maxLength;
+  final TextInputType keyboardType;
+  final InputDecoration decoration;
+  final ValueChanged<String> onChanged;
+  final TextStyle? style;
+  final List<TextInputFormatter>? inputFormatters;
+  final TextAlign textAlign;
+  const _Entry({super.key,required this.initial,this.numeric=true,
+    this.autofocus=false,this.maxLength,required this.keyboardType,
+    required this.decoration,required this.onChanged,this.style,
+    this.inputFormatters,this.textAlign=TextAlign.start});
+  @override
+  State<_Entry> createState()=>_EntryState();
+}
+class _EntryState extends State<_Entry>{
+  late final controller=TextEditingController(text:widget.initial);
+  final focus=FocusNode();
+  @override
+  void initState(){
+    super.initState();
+    focus.addListener((){
+      if(!focus.hasFocus || !widget.numeric)return;
+      final value=controller.text;
+      WidgetsBinding.instance.addPostFrameCallback((_){
+        if(mounted && focus.hasFocus && value==controller.text){
+          controller.selection=TextSelection(baseOffset:0,extentOffset:value.length);
+        }
+      });
+    });
+  }
+  @override
+  void dispose(){
+    focus.dispose();
+    controller.dispose();
+    super.dispose();
+  }
+  @override
+  Widget build(BuildContext context)=>TextField(controller:controller,focusNode:focus,
+    keyboardType:widget.keyboardType,autofocus:widget.autofocus,maxLength:widget.maxLength,
+    decoration:widget.decoration,style:widget.style,textAlign:widget.textAlign,
+    onChanged:widget.onChanged,inputFormatters:widget.inputFormatters);
+}
+
 Future<List<String>?> ask(BuildContext c, String title, List<String> labels,
     {List<String>? initial,
     Set<int> numeric = const {},
@@ -88,8 +134,9 @@ Future<List<String>?> ask(BuildContext c, String title, List<String> labels,
                         for (int i = 0; i < labels.length; i++)
                           Padding(
                               padding: const EdgeInsets.only(top: 14),
-                              child: TextFormField(
-                                  initialValue: vals[i],
+                              child: _Entry(
+                                  numeric:numeric.contains(i),
+                                  initial:vals[i],
                                   maxLength: numeric.contains(i) ? 13 : 90,
                                   keyboardType: numeric.contains(i)
                                       ? const TextInputType.numberWithOptions(
@@ -222,7 +269,7 @@ Widget line(BuildContext c, String a, String b, {Color? accent}) => Padding(
                   fontFeatures: const [FontFeature.tabularFigures()])))
     ]));
 Widget tile(BuildContext c, String title, String detail, IconData icon,
-        {VoidCallback? tap, Widget? trailing, Color? color}) =>
+        {VoidCallback? tap, Widget? trailing, Color? color, Widget? leading}) =>
     Padding(
         padding: const EdgeInsets.only(bottom: 9),
         child: Material(
@@ -235,7 +282,7 @@ Widget tile(BuildContext c, String title, String detail, IconData icon,
                     padding: const EdgeInsets.symmetric(
                         horizontal: 12, vertical: 14),
                     child: Row(children: [
-                      DecoratedBox(
+                      leading ?? DecoratedBox(
                           decoration: BoxDecoration(
                               color: (color ?? mint).withValues(alpha: .13),
                               borderRadius: BorderRadius.circular(13)),
@@ -328,6 +375,91 @@ List<Widget> notices(BuildContext c, Shop s) => [
             color: gold, tap: () => go(c, 'sync'))
     ];
 
+Widget _salesPanel(BuildContext c, Shop s) {
+  final days={for(final d in s.days)d['id']:d};
+  final day = days[s.today] ?? <String,dynamic>{};
+  final end = DateTime.tryParse(s.today) ?? DateTime.now();
+  final values = List.generate(7, (i) =>
+      val(days[iso(end.subtract(Duration(days: 6-i)))]?['sales']));
+  final high = values.fold<int>(0, (a,b) => math.max(a,b));
+  final low = values.fold<int>(0, (a,b) => math.min(a,b));
+  final range = math.max(high-low,1);
+  const soft = Color(0xffbde3d3);
+  Widget metric(String title, String value) => Expanded(child:Column(
+    crossAxisAlignment:CrossAxisAlignment.start,children:[
+      Text(title,style:const TextStyle(color:soft,fontSize:12)),
+      const SizedBox(height:4),
+      FittedBox(fit:BoxFit.scaleDown,child:Text(value,
+          style:const TextStyle(color:Colors.white,fontSize:16,fontWeight:FontWeight.w800)))
+    ]));
+  return Container(
+    margin:const EdgeInsets.only(bottom:14),padding:const EdgeInsets.all(20),
+    decoration:BoxDecoration(borderRadius:BorderRadius.circular(24),
+      border:Border.all(color:const Color(0xff276a53)),
+      gradient:const LinearGradient(begin:Alignment.topRight,end:Alignment.bottomLeft,
+        colors:[Color(0xff12513e),Color(0xff102d28)])),
+    child:Column(children:[
+      Row(children:[
+        Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Text(s.offline || s.queue.isNotEmpty || s.today!=dayNow() ? 'مبيعات ${s.today} • آخر مزامنة' : 'مبيعات اليوم',
+            style:const TextStyle(color:soft,fontWeight:FontWeight.w600)),
+          const SizedBox(height:6),
+          FittedBox(fit:BoxFit.scaleDown,child:Text('${money(day["sales"])} ر.ي',
+            style:const TextStyle(fontSize:29,fontWeight:FontWeight.w900,color:Colors.white)))
+        ])),
+        const SizedBox(width:14),
+        Semantics(label:'المبيعات لآخر سبعة أيام',child:Column(children:[
+          SizedBox(height:48,child:Row(textDirection:TextDirection.ltr,children:[
+            for(int j=0;j<7;j++) Padding(padding:const EdgeInsets.symmetric(horizontal:2),
+              child:Column(children:[
+                SizedBox(height:44*(high-math.max(0,values[j]))/range),
+                Container(
+                  width:7,height:3+44*values[j].abs()/range,
+                  decoration:BoxDecoration(borderRadius:BorderRadius.circular(5),
+                    color:values[j]<0?gold:j==6?const Color(0xff92ffd1):mint.withValues(alpha:.55)))
+              ]))
+          ])),
+          const Text('آخر ٧ أيام',style:TextStyle(color:soft,fontSize:11))
+        ]))
+      ]),
+      const Divider(color:Color(0x33ffffff),height:32),
+      Row(children:[
+        metric('نقدًا',money(day['cash'])),metric('آجل',money(day['credit'])),
+        metric('الصافي',money(net(day)))
+      ])
+    ]));
+}
+
+Widget _shopLoading(BuildContext c) => Semantics(label:'جارٍ تحميل المتجر',
+  child:Container(height:144,margin:const EdgeInsets.only(bottom:14),
+    decoration:BoxDecoration(color:c.bgCard,borderRadius:BorderRadius.circular(22)),
+    padding:const EdgeInsets.all(20),
+    child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+      for(final width in [96.0,182.0,128.0])
+        Container(width:width,height:15,margin:const EdgeInsets.only(bottom:14),
+          decoration:BoxDecoration(color:c.textSecondary.withValues(alpha:.14),
+          borderRadius:BorderRadius.circular(8))),
+      if(!MediaQuery.disableAnimationsOf(c))const LinearProgressIndicator(minHeight:2)
+    ])));
+
+Widget _shortcuts(BuildContext c, Shop s) {
+  final shortcuts=['stock',if(s.own)'ledger','team'];
+  return Row(crossAxisAlignment:CrossAxisAlignment.start,children:[
+    for(final key in shortcuts) Expanded(child:Padding(
+      padding:const EdgeInsets.symmetric(horizontal:3),
+      child:Material(color:c.bgCard,borderRadius:BorderRadius.circular(18),
+        child:InkWell(borderRadius:BorderRadius.circular(18),onTap:()=>go(c,key),
+          child:Padding(padding:const EdgeInsets.symmetric(vertical:16,horizontal:3),
+            child:Column(children:[
+              Icon(pages[key]!.$2,color:c.isDark?mint:pine,size:25),
+              const SizedBox(height:9),
+              Text(pages[key]!.$1,textAlign:TextAlign.center,
+                style:const TextStyle(fontWeight:FontWeight.w700))
+            ]))))))
+  ]);
+}
+
+
 class ShopHome extends ConsumerWidget {
   final VoidCallback onHistory;
   const ShopHome({required this.onHistory, super.key});
@@ -368,6 +500,7 @@ class ShopHome extends ConsumerWidget {
     }
 
     return SafeArea(child: RefreshIndicator(onRefresh: s.refresh, child: ListView(
+      key: PageStorageKey('store-${s.scope}'),
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(18, 18, 18, 36),
       children: [
@@ -391,27 +524,31 @@ class ShopHome extends ConsumerWidget {
           ]),
         )),
         ...notices(c, s),
+        if(s.busy && s.data.isEmpty) _shopLoading(c)
+        else if(s.own && s.data.isNotEmpty) _salesPanel(c,s),
         FilledButton.icon(
           style: FilledButton.styleFrom(backgroundColor: c.isDark ? mint : pine,
               foregroundColor: c.isDark ? const Color(0xff032a21) : Colors.white,
               minimumSize: const Size(0, 58),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18))),
           onPressed: () => go(c, 'sale'), icon: const Icon(Icons.point_of_sale_rounded),
-          label: const Text('بدء عملية بيع',
+          label: Text(s.opened?'بيع جديد':'فتح الكاشير',
               style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800))),
         const SizedBox(height: 14),
-        if (s.own) tile(c, 'السجل', 'فواتير طلبات وصال والمرتجعات',
+        _shortcuts(c,s),
+        const SizedBox(height:14),
+        if (s.own) tile(c, 'سجل الطلبات', 'فواتير طلبات وصال والمرتجعات',
             Icons.receipt_long_outlined, tap: onHistory),
         heading('أدوات المتجر'),
-        group('البضاعة', s.own ? 'المخزون والنواقص وأسعار الجملة' : 'المخزون والنواقص',
-            Icons.inventory_2_outlined, ['stock', 'needs', if (s.own) 'prices']),
+        group('التموين', s.own ? 'النواقص وأسعار الجملة' : 'النواقص',
+            Icons.inventory_2_outlined, ['needs', if (s.own) 'prices']),
         if (s.own)
-          group('المالية', 'دفتر الديون والمصروفات والأرباح',
-              Icons.account_balance_wallet_outlined, ['ledger', 'expense', 'reports']),
+          group('المالية', 'المصروفات والأرباح',
+              Icons.account_balance_wallet_outlined, ['expense', 'reports']),
         group(s.own ? 'إدارة المتجر' : 'إدارة الوردية',
-            s.own ? 'العمال والورديات وسجل العمليات' : 'الوردية والمصاريف والمزامنة',
+            s.own ? 'سجل العمليات والمزامنة' : 'المصاريف والمزامنة',
             Icons.groups_2_outlined,
-            ['team', if (s.own) 'history' else 'expense', 'sync']),
+            [if (s.own) 'history' else 'expense', 'sync']),
         if (s.own && s.data.isNotEmpty)
           _Today(s),
         if (s.own && (s.low.isNotEmpty || s.needs.isNotEmpty))
@@ -467,7 +604,7 @@ class _Page extends ConsumerState<StorePage> {
   @override
   Widget build(BuildContext c) {
     final s = ref.watch(shopProvider), k = widget.page;
-    if (k == 'sale') return Register(s, key: ValueKey(s.scope), productId:widget.productId,pieces:widget.pieces,packs:widget.packs);
+    if (k == 'sale') return Register(s, key: ValueKey((s.scope,s.shift['id'])), productId:widget.productId,pieces:widget.pieces,packs:widget.packs);
     if (k == 'prices' && s.own) return PriceBoard(s,key:ValueKey(s.scope));
     final blocked =
         !s.own && {'reports', 'prices', 'history', 'zaza'}.contains(k);
@@ -511,6 +648,8 @@ class _Page extends ConsumerState<StorePage> {
             child: RefreshIndicator(
                 onRefresh: s.refresh,
                 child: ListView.builder(
+                    key:PageStorageKey('${s.scope}:$k:$filter:${query.isEmpty}'),
+                    keyboardDismissBehavior:ScrollViewKeyboardDismissBehavior.onDrag,
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 60),
                     itemCount: parts.length +
@@ -523,7 +662,7 @@ class _Page extends ConsumerState<StorePage> {
                         : found.isEmpty
                             ? s.catalog.isEmpty && query.isEmpty
                                 ? _empty(c,Icons.inventory_2_outlined,'المخزون بانتظار أول صنف',
-                                  s.own?'استلم طلب وصال أو أضف بضاعة من مورد آخر. حدّد سعر البيع لتظهر في الكاشير.':'اطلب من المالك إضافة الأصناف وتسعيرها.')
+                                  s.own?'تُضاف الطلبات عند تسليمها تلقائيًا. حدّد سعر البيع لكل صنف جديد.':'اطلب من المالك إضافة الأصناف وتسعيرها.')
                                 : _empty(c,Icons.search_off_rounded,'لا توجد نتائج','غيّر البحث أو أزل التصفية.',label:'عرض الكل',tap:_clear)
                             : stockTile(c, s, found[i - parts.length])))));
   }

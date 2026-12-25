@@ -66,7 +66,7 @@ List<Widget> team(BuildContext c, Shop s) {
     if(s.data.isNotEmpty)...[
       _summary(c,s.opened?Icons.lock_open_rounded:Icons.lock_outline_rounded,
         s.opened?'الوردية مفتوحة':'الوردية مغلقة',
-        s.opened?'${s.roles["name"]??""} • منذ ${stamp(sh["at"])}':'عُدّ النقد الموجود بالدرج وأدخل رصيد البداية لبدء البيع.',
+        s.opened?'${sh["openedByName"]??s.roles["name"]??""} • منذ ${stamp(sh["at"])}':'عُدّ النقد الموجود بالدرج وأدخل رصيد البداية لبدء البيع.',
         stats:s.opened?[('الفواتير','${val(sh["count"])}'),('معلّقة','${s.drafts.length}'),('بانتظار التأكيد','${s.queue.length}')]:const []),
       _links(c,[
         if(s.opened) ('الكاشير',Icons.point_of_sale_rounded,()=>go(c,'sale')),
@@ -166,6 +166,12 @@ List<Widget> team(BuildContext c, Shop s) {
                   if (v != null && c.mounted) await s.switchTo(v.first);
                 }),
       if(s.opened) const Text('أغلق الوردية قبل تغيير المتجر.'),
+      if(rows(s.data['openShifts']).isNotEmpty)...[
+        heading('الورديات المفتوحة'),
+        for(final open in rows(s.data['openShifts']))
+          tile(c,(open['name']??'').toString().isEmpty?'وردية سابقة':open['name'],
+              'بدأت ${stamp(open["at"])}',Icons.badge_outlined)
+      ],
       heading('فريق المتجر • ${rows(s.data["staff"]).where((v)=>v["active"]==true).length} نشط'),
       action('إضافة عامل', Icons.person_add_alt_1_rounded,
           s.busy ? null : () => staffForm(c, s)),
@@ -309,6 +315,8 @@ List<Widget> activity(BuildContext c, Shop s,Widget search,String query,
             x['id'],
             detail,
             if (x['amount'] != null) 'الإجمالي ${money(x['amount'])} ر.ي',
+            if(x['kind']=='sale' && x['cost']!=null && x['partial']!=true && x['voided']!=true)
+              'تكلفة البضاعة ${money(x["cost"])} ر.ي • إجمالي الربح ${money(x["grossProfit"])} ر.ي',
             if (x['method'] == 'split') 'نقدًا ${money(x['cashPart'])} • على الدفتر ${money(x['creditPart'])}',
             if (x['paid'] != null)
               'الباقي ${money(val(x['paid']) - val(x['amount']))} ر.ي',

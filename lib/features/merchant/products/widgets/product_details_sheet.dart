@@ -197,94 +197,17 @@ class _ProductDetailsSheetState extends ConsumerState<ProductDetailsSheet> {
     int currentPageQty,
   ) async {
     HapticFeedback.mediumImpact();
-    final ctrl = TextEditingController(text: '$currentPageQty');
     final unitLabel = pageUnit?.label ?? 'كرتون';
     final result = await showDialog<int>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-        backgroundColor: ctx.bgCard,
-        title: Text(
-          'تحديد الكمية ($unitLabel)',
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            fontFamily: 'Cairo',
-            fontSize: 16,
-            fontWeight: FontWeight.w800,
-            color: ctx.textPrimary,
-          ),
-        ),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          textAlign: TextAlign.center,
-          keyboardType: TextInputType.number,
-          textInputAction: TextInputAction.done,
-          onSubmitted: (_) {
-            final clean = ArabicNormalizer.normalizeDigits(ctrl.text).trim();
-            final val = int.tryParse(clean);
-            FocusScope.of(ctx).unfocus();
-            Navigator.pop(ctx, (val != null && val > 0) ? val : null);
-          },
-          inputFormatters: [
-            TextInputFormatter.withFunction((_, newVal) {
-              final digits = ArabicNormalizer.normalizeDigits(newVal.text)
-                  .replaceAll(RegExp(r'[^0-9]'), '');
-              return TextEditingValue(
-                text: digits,
-                selection: TextSelection.collapsed(offset: digits.length),
-              );
-            }),
-            LengthLimitingTextInputFormatter(4),
-          ],
-          style: const TextStyle(
-            fontFamily: 'Cairo',
-            fontSize: 26,
-            fontWeight: FontWeight.w900,
-            color: AppColors.primary,
-          ),
-          decoration: InputDecoration(
-            filled: true,
-            fillColor: ctx.bgInput,
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(14),
-              borderSide:
-                  const BorderSide(color: AppColors.primary, width: 1.5),
-            ),
-            contentPadding: const EdgeInsets.symmetric(vertical: 12),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () {
-              FocusScope.of(ctx).unfocus();
-              Navigator.pop(ctx);
-            },
-            child: const Text('إلغاء',
-                style: TextStyle(fontFamily: 'Cairo', color: Colors.grey)),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.primary,
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12)),
-            ),
-            onPressed: () {
-              final clean = ArabicNormalizer.normalizeDigits(ctrl.text).trim();
-              final val = int.tryParse(clean);
-              FocusScope.of(ctx).unfocus();
-              Navigator.pop(ctx, (val != null && val > 0) ? val : null);
-            },
-            child: const Text('تأكيد',
-                style: TextStyle(
-                    fontFamily: 'Cairo', fontWeight: FontWeight.bold)),
-          ),
-        ],
+      useRootNavigator: true,
+      builder: (_) => _SheetManualQtyDialog(
+        initialQty: currentPageQty,
+        unitLabel: unitLabel,
       ),
     );
-    ctrl.dispose();
-    if (result != null && result > 0 && mounted) {
+    if (!mounted) return;
+    if (result != null && result > 0) {
       final maxUnits = _computeMaxAddableFor(v, pageUnit);
       if (maxUnits <= 0) return;
       final next = result > maxUnits ? maxUnits : result;
@@ -411,23 +334,30 @@ class _ProductDetailsSheetState extends ConsumerState<ProductDetailsSheet> {
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: Row(
                   children: [
-                    Text(
-                      'الأحجام المتوفرة:',
-                      style: TextStyle(
-                        fontFamily: 'Cairo',
-                        fontSize: 12,
-                        fontWeight: FontWeight.w800,
-                        color: context.textSecondary,
+                    Flexible(
+                      child: Text(
+                        'الأحجام المتوفرة:',
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontFamily: 'Cairo',
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                          color: context.textSecondary,
+                        ),
                       ),
                     ),
-                    const Spacer(),
-                    Text(
-                      '← اسحب يميناً أو يساراً →',
-                      style: TextStyle(
-                        fontFamily: 'Cairo',
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.primary.withValues(alpha: 0.85),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        '← اسحب يميناً أو يساراً →',
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.end,
+                        style: TextStyle(
+                          fontFamily: 'Cairo',
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.primary.withValues(alpha: 0.85),
+                        ),
                       ),
                     ),
                   ],
@@ -519,7 +449,7 @@ class _ProductDetailsSheetState extends ConsumerState<ProductDetailsSheet> {
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 200),
                   width: double.infinity,
-                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 14),
                   decoration: BoxDecoration(
                     color: isOutOfStock ? Colors.grey : AppColors.primary,
                     borderRadius: AppRadius.lgAll,
@@ -544,20 +474,24 @@ class _ProductDetailsSheetState extends ConsumerState<ProductDetailsSheet> {
                         size: 20,
                       ),
                       const SizedBox(width: 10),
-                      AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 200),
-                        child: Text(
-                          key: ValueKey('${_variantIndex}_$_qty'),
-                          isOutOfStock
-                              ? 'نفد من المستودع'
-                              : (total > 0
-                                  ? 'إضافة $_qty $_currentUnitLabel — ${ledgerMoney(total)} ر.ي'
-                                  : 'إضافة للسلة'),
-                          style: const TextStyle(
-                            fontFamily: 'Cairo',
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800,
-                            color: Colors.white,
+                      Flexible(
+                        child: AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 200),
+                          child: Text(
+                            key: ValueKey('${_variantIndex}_$_qty'),
+                            isOutOfStock
+                                ? 'نفد من المستودع'
+                                : (total > 0
+                                    ? 'إضافة $_qty $_currentUnitLabel — ${ledgerMoney(total)} ر.ي'
+                                    : 'إضافة للسلة'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontFamily: 'Cairo',
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.white,
+                            ),
                           ),
                         ),
                       ),
@@ -926,14 +860,17 @@ class _InfoTile extends StatelessWidget {
         children: [
           Icon(icon, size: 19, color: AppColors.primary),
           const SizedBox(width: 10),
-          Text(label,
-              style: TextStyle(
-                fontFamily: 'Cairo',
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                color: context.textSecondary,
-              )),
-          const Spacer(),
+          Flexible(
+            child: Text(label,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontFamily: 'Cairo',
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: context.textSecondary,
+                )),
+          ),
+          const SizedBox(width: 8),
           if (badge != null) ...[
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -951,13 +888,17 @@ class _InfoTile extends StatelessWidget {
             ),
             const SizedBox(width: 8),
           ],
-          Text(value,
-              style: TextStyle(
-                fontFamily: 'Cairo',
-                fontSize: 14,
-                fontWeight: FontWeight.w800,
-                color: valueColor ?? context.textPrimary,
-              )),
+          Expanded(
+            child: Text(value,
+                textAlign: TextAlign.end,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontFamily: 'Cairo',
+                  fontSize: 14,
+                  fontWeight: FontWeight.w800,
+                  color: valueColor ?? context.textPrimary,
+                )),
+          ),
         ],
       ),
     );
@@ -1068,4 +1009,113 @@ class _BarcodePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+class _SheetManualQtyDialog extends StatefulWidget {
+  final int initialQty;
+  final String unitLabel;
+
+  const _SheetManualQtyDialog({
+    required this.initialQty,
+    required this.unitLabel,
+  });
+
+  @override
+  State<_SheetManualQtyDialog> createState() => _SheetManualQtyDialogState();
+}
+
+class _SheetManualQtyDialogState extends State<_SheetManualQtyDialog> {
+  late final TextEditingController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = TextEditingController(text: '${widget.initialQty}');
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _confirm() {
+    final clean = ArabicNormalizer.normalizeDigits(_ctrl.text).trim();
+    final val = int.tryParse(clean);
+    Navigator.pop(context, (val != null && val > 0) ? val : null);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      backgroundColor: context.bgCard,
+      title: Text(
+        'تحديد الكمية (${widget.unitLabel})',
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          fontFamily: 'Cairo',
+          fontSize: 16,
+          fontWeight: FontWeight.w800,
+          color: context.textPrimary,
+        ),
+      ),
+      content: TextField(
+        controller: _ctrl,
+        autofocus: true,
+        textAlign: TextAlign.center,
+        keyboardType: TextInputType.number,
+        textInputAction: TextInputAction.done,
+        onSubmitted: (_) => _confirm(),
+        inputFormatters: [
+          TextInputFormatter.withFunction((_, newVal) {
+            final digits = ArabicNormalizer.normalizeDigits(newVal.text)
+                .replaceAll(RegExp(r'[^0-9]'), '');
+            return TextEditingValue(
+              text: digits,
+              selection: TextSelection.collapsed(offset: digits.length),
+            );
+          }),
+          LengthLimitingTextInputFormatter(4),
+        ],
+        style: const TextStyle(
+          fontFamily: 'Cairo',
+          fontSize: 26,
+          fontWeight: FontWeight.w900,
+          color: AppColors.primary,
+        ),
+        decoration: InputDecoration(
+          filled: true,
+          fillColor: context.bgInput,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: const BorderSide(color: AppColors.primary, width: 1.5),
+          ),
+          contentPadding: const EdgeInsets.symmetric(vertical: 12),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text(
+            'إلغاء',
+            style: TextStyle(fontFamily: 'Cairo', color: Colors.grey),
+          ),
+        ),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.primary,
+            foregroundColor: Colors.white,
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          ),
+          onPressed: _confirm,
+          child: const Text(
+            'تأكيد',
+            style: TextStyle(fontFamily: 'Cairo', fontWeight: FontWeight.bold),
+          ),
+        ),
+      ],
+    );
+  }
 }

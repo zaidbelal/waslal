@@ -1,14 +1,73 @@
 part of 'shop.dart';
 
 String fieldMoney(dynamic n) => (val(n) / 100).toStringAsFixed(2);
-int packSize(RowData i) => math.max(1,val(i['per']));
+int packSize(RowData i) => val(i['per'])>1?val(i['per']):math.max(1,val(i['salePer']));
+String _packName(RowData i)=>val(i['per'])<=1?'كرتون':(i['pack']??'كرتون').toString();
 int averageCost(RowData i) => val(i['qty']) > 0
     ? (val(i['value']) / val(i['qty'])).round() : val(i['purchase']);
 String packBalance(RowData i, int n) {
   final per = packSize(i);
   if (per == 1) return '$n ${i['unit']}';
-  return '$n ${i['unit']} • ${n ~/ per} ${i['pack']} و${n % per} مفرد';
+  final remainder=n%per;
+  final boxes=n~/per;
+  return '$n ${i["unit"]} • $boxes ${_packName(i)}${remainder>0?" و $remainder مفرد":""}';
 }
+
+bool _matchCode(RowData i,String raw){
+  final code=digits(raw);
+  if(code.isEmpty)return false;
+  return i['barcode']==code || (i['codes'] is List && (i['codes'] as List).contains(code));
+}
+
+Widget _photo(RowData item){
+  final url=item['image']?.toString()??'';
+  const fallback=Center(child:Icon(Icons.inventory_2_outlined,color:mint));
+  return Container(width:52,height:52,clipBehavior:Clip.antiAlias,
+    decoration:BoxDecoration(borderRadius:BorderRadius.circular(14),
+      color:url.isEmpty?mint.withValues(alpha:.12):Colors.white),
+    child:url.isEmpty?fallback:Image.network(url,fit:BoxFit.contain,cacheWidth:156,filterQuality:FilterQuality.low,
+      frameBuilder:(_,child,frame,instant)=>instant || frame!=null?child:fallback,
+      errorBuilder:(_,__,___)=>fallback));
+}
+
+class _IncomingOrders extends ConsumerWidget {
+  final Shop shop;
+  const _IncomingOrders(this.shop);
+  @override
+  Widget build(BuildContext c,WidgetRef ref){
+    final orders=ref.watch(merchantOrdersProvider);
+    final waiting=orders.where((o)=>const {'pending','confirmed','preparing','shipped','on_the_way'}.contains(o['status'])).toList();
+    final review=shop.data['review'];
+    return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+      if(shop.data['syncing']==true) const LinearProgressIndicator(),
+      if(review is List && review.isNotEmpty)
+        tile(c,'فواتير تحتاج مراجعة','راجع الرصيد والمرتجعات • ${review.join("، ")}',Icons.warning_amber_rounded,
+          color:gold,tap:()=>_inbound(c,shop)),
+      if(waiting.isNotEmpty) pane(c,ExpansionTile(
+        tilePadding:EdgeInsets.zero,leading:const Icon(Icons.local_shipping_outlined,color:mint),
+        title:Text('قيد الوصول • ${waiting.length}'),
+        subtitle:const Text('تُضاف تلقائيًا عند التسليم، ولا تدخل في رصيد البيع الآن.'),
+        children:[for(final order in waiting)
+          ListTile(title:Text('طلب ${order["order_number"]??order["id"]}'),
+            subtitle:Text(OrderStatusX.parse(order['status']?.toString()??'').label),
+            onTap:() async {
+              final g=shop.generation;
+              try{
+                final items=await OrdersService.getOrderItems(order['id'].toString());
+                if(!c.mounted || !shop.valid(g) || !shop.own)return;
+                await showDialog<void>(context:c,builder:(ctx)=>AlertDialog(scrollable:true,
+                  title:const Text('وارد متوقع'),content:Column(mainAxisSize:MainAxisSize.min,
+                  children:[for(final i in items) ListTile(contentPadding:EdgeInsets.zero,
+                    title:Text(i['product_name']??'صنف'),
+                    subtitle:Text('${i["quantity"]} ${i["unit_label"]??"عبوة"} • ${val(i["quantity"])*val(i["unit_qty"]??i["carton_capacity"]??1)} حبة'))]),
+                  actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('إغلاق'))]));
+              }catch(_){if(c.mounted)toast(c,'تعذر تحميل الأصناف');}
+            })
+        ]))
+    ]);
+  }
+}
+
 
 Future<void> editStock(BuildContext c, Shop s,
     {RowData? item, String? barcode, int? proposedPrice}) async {
@@ -100,7 +159,7 @@ List<RowData> filteredStock(Shop s, String search, String filter) {
     }
     return key.isEmpty ||
         ArabicNormalizer.normalize(v['name']).contains(key) ||
-        v['barcode'] == digits(search);
+        _matchCode(v,search);
   }).toList()
     ..sort((a, b) => (a['name'] as String).compareTo(b['name']));
 }
@@ -179,9 +238,10 @@ List<Widget> stockTools(BuildContext c, Shop s, Widget search, String filter,
           'قيمة المخزون بالتكلفة • ${money(s.catalog.fold<int>(0,(a,i)=>a+val(i["value"])))} ر.ي',
           stats:[('صنف','${s.catalog.length}'),('عند الحد','${s.low.length}'),
             ('بلا سعر','${s.catalog.where((i)=>val(i["price"])<=0).length}')]),
+        _IncomingOrders(s),
         _ExpirySummary(s, change),
         _links(c,[
-          ('استلام وصال',Icons.move_to_inbox_outlined,()=>_inbound(c,s)),
+          ('الكاشير',Icons.point_of_sale_rounded,()=>go(c,'sale')),
           ('مورد آخر',Icons.add_rounded,()=>editStock(c,s)),
           ('النواقص',Icons.playlist_add_check_rounded,()=>go(c,'needs')),
           ('أسعار الجملة',Icons.price_change_outlined,()=>go(c,'prices')),
@@ -205,7 +265,7 @@ Widget stockTile(BuildContext c, Shop s, RowData v) {
                   ((v['expiry'] ?? '') != '' ? '  •  ينتهي ${v['expiry']}' : '')
               : ''),
       q == 0 ? Icons.remove_shopping_cart_outlined : Icons.inventory_2_outlined,
-      color: low ? gold : null,
+      leading:_photo(v),color: low ? gold : null,
       tap: !s.own ? null : () => editStock(c, s, item: v),
       trailing: s.own ? IconButton(tooltip:'جرد الصنف', icon: const Icon(Icons.fact_check_outlined),
           onPressed: () => _countStock(c,s,v))
@@ -228,19 +288,10 @@ class ReceiveButton extends ConsumerWidget {
   Widget build(BuildContext c, WidgetRef ref) {
     final s = ref.watch(shopProvider);
     if (!s.own) return const SizedBox.shrink();
-    return OutlinedButton.icon(
-        onPressed: s.busy
-            ? null
-            : () async {
-                if (await confirm(c, 'استلام أو مطابقة مرتجع',
-                        'سنضيف صافي الحبات المسلّمة من هذه الفاتورة إلى مخزونك، أو نخصم المرتجعات الجديدة فقط. أدخل سعر البيع لكل صنف جديد من المخزون. ارجع هنا بعد اعتماد أي مرتجع.') &&
-                    c.mounted &&
-                    s.own) {
-                  await commit(c, s, 'receive', {'order': order});
-                }
-              },
-        icon: const Icon(Icons.move_to_inbox_outlined),
-        label: const Text('استلام في مخزوني أو مطابقة المرتجع'));
+    return TextButton.icon(
+        onPressed:s.busy?null:()=>go(c,'stock'),
+        icon:const Icon(Icons.inventory_2_outlined),
+        label:const Text('تحديث تلقائي عند التسليم • عرض المخزون'));
   }
 }
 
@@ -555,7 +606,7 @@ class _PriceBoardState extends State<PriceBoard> {
                       _links(c,[
                         ('المخزون',Icons.inventory_2_outlined,()=>go(c,'stock')),
                         ('التموين',Icons.shopping_bag_outlined,()=>go(c,'needs')),
-                        if(linked>0) ('استلام وصال',Icons.move_to_inbox_outlined,() async {
+                        if(linked>0) ('مراجعة الفواتير',Icons.move_to_inbox_outlined,() async {
                           await _inbound(c,s);
                           if(mounted) await load();
                         })
@@ -573,8 +624,8 @@ class _PriceBoardState extends State<PriceBoard> {
                       if (loading)
                         const LinearProgressIndicator()
                       else if (linked==0)
-                        _empty(c,Icons.move_to_inbox_outlined,'ابدأ باستلام طلب وصال',
-                          'نقارن سعر العبوة نفسها بعد استلامها. أصناف الموردين الآخرين لا تدخل في المقارنة.',
+                        _empty(c,Icons.move_to_inbox_outlined,'بانتظار تسليم طلب من وصال',
+                          'تظهر المقارنة تلقائيًا بعد التسليم. أصناف الموردين الآخرين لا تدخل في المقارنة.',
                           label:'مراجعة الطلبات المسلّمة',tap:() async {
                             await _inbound(c,s);
                             if(mounted) await load();
