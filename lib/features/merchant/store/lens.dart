@@ -2,9 +2,12 @@ part of 'shop.dart';
 
 // UPC-A may arrive as EAN-13 with a leading zero. Preserve every other
 // character, including significant leading zeros in a merchant's own codes.
+final _upcPattern = RegExp(r'^[0-9]{12}$');
+final _localDigits = RegExp(r'[٠-٩۰-۹٫]');
 String _lensCode(String code) {
-  final clean = digits(code);
-  return RegExp(r'^[0-9]{12}$').hasMatch(clean) ? '0$clean' : clean;
+  if (code.isEmpty) return '';
+  final clean = _localDigits.hasMatch(code) ? digits(code) : code.trim();
+  return _upcPattern.hasMatch(clean) ? '0$clean' : clean;
 }
 
 class _LensIndex {
@@ -29,22 +32,48 @@ class _LensIndex {
   }
 }
 
+// Stock and the cashier both count base units. A six-pack is six base
+// units even when the store received the item as a carton of 24.
+Map<int, String> _saleSizes(RowData item) {
+  final per = packSize(item);
+  final carton = val(item['salePer']);
+  final sizes = <int, String>{
+    1: item['unit']?.toString() ?? 'حبة',
+    if (per > 1) per: '${_packName(item)} × $per',
+    if (carton > 1 && carton != per) carton: 'كرتون × $carton',
+  };
+  for (final unit in rows(item['scanUnits'])) {
+    final qty = val(unit['qty']);
+    if (qty <= 1 || qty > 100000) continue;
+    final label = unit['label']?.toString().trim() ?? '';
+    sizes.putIfAbsent(qty, () => '${label.isEmpty ? "عبوة" : label} × $qty');
+  }
+  return sizes;
+}
+
 int? _scannedUnits(RowData item, String raw) {
   final code = _lensCode(raw);
   final sizes = <int>{
     for (final unit in rows(item['scanUnits']))
-      if (_lensCode(unit['code']?.toString() ?? '') == code && val(unit['qty']) > 0)
+      if (_lensCode(unit['code']?.toString() ?? '') == code &&
+          val(unit['qty']) > 0 && val(unit['qty']) <= 100000)
         val(unit['qty']),
   };
   if (sizes.length == 1) return sizes.single;
-  if (sizes.isNotEmpty || packSize(item) > 1) return null;
-  if (item['product'] != null && item['scanUnits'] == null) return null;
+  if (sizes.isNotEmpty || _saleSizes(item).length > 1) return null;
+  // An old cached product or a product-level code has no proven pack size.
+  if (item['product'] != null || (item['codes'] is List && (item['codes'] as List).isNotEmpty)) {
+    return null;
+  }
   return 1;
 }
 
 int? _expiryDays(RowData item) {
-  final expiry = DateTime.tryParse(item['expiry']?.toString() ?? '');
-  return expiry?.difference(DateTime.parse(dayNow())).inDays;
+  final raw = item['expiry']?.toString() ?? '';
+  if (raw.isEmpty) return null;
+  // Store expiry dates are civil dates in Sana'a, independent of device zone.
+  final expiry = DateTime.tryParse('${raw}T00:00:00Z');
+  return expiry?.difference(DateTime.parse('${dayNow()}T00:00:00Z')).inDays;
 }
 
 class _LensView extends StatefulWidget {
@@ -129,11 +158,11 @@ class _LensViewState extends State<_LensView> with WidgetsBindingObserver {
   }
 
   void inspect(RowData item, {int? units, String note = ''}) {
-    final per = packSize(item);
+    final choices = _saleSizes(item);
     setState(() {
       unknown = null;
       inspected = item['id'] as String;
-      factor = units ?? (per > 1 ? null : 1);
+      factor = units ?? (choices.length > 1 ? null : 1);
       count = 1;
       message = note;
     });
@@ -175,12 +204,13 @@ class _LensViewState extends State<_LensView> with WidgetsBindingObserver {
   }
 
   Future<void> readCode(String raw, {bool manual = false}) async {
-    if (!active || sheet || !foreground || s.data.isEmpty ||
+    if (!active || sheet || !foreground || s.data.isEmpty || !TickerMode.of(context) ||
         ModalRoute.of(context)?.isCurrent != true) return;
     final code = _lensCode(raw);
     if (!manual && (paused || showingItem || code == lastCode ||
         cooldown.elapsedMilliseconds < nextRead)) return;
     if (!RegExp(r'^[A-Za-z0-9_.-]{1,48}$').hasMatch(code)) {
+      nextRead = cooldown.elapsedMilliseconds + 1200;
       setState(() => message = 'هذا الرمز غير صالح كرقم صنف. جرّب الباركود المطبوع على العبوة.');
       return;
     }
@@ -223,7 +253,7 @@ class _LensViewState extends State<_LensView> with WidgetsBindingObserver {
       record(item, units);
     } else {
       unawaited(HapticFeedback.selectionClick());
-      inspect(item, units: units, note: units == null && packSize(item) > 1
+      inspect(item, units: units, note: units == null && _saleSizes(item).length > 1
           ? 'اختر وحدة البيع لهذا الرمز.' : '');
     }
   }
@@ -344,7 +374,8 @@ class _LensViewState extends State<_LensView> with WidgetsBindingObserver {
 
   Widget viewfinder(BuildContext c) {
     final last = index.items[lastItem];
-    final camera = !sheet && !paused && foreground && ModalRoute.of(c)?.isCurrent == true;
+    final camera = !sheet && !paused && foreground &&
+        TickerMode.of(c) && ModalRoute.of(c)?.isCurrent == true;
     final height = (MediaQuery.sizeOf(c).height * .34).clamp(215.0, 350.0).toDouble();
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       modes(c),
@@ -534,14 +565,8 @@ class _LensViewState extends State<_LensView> with WidgetsBindingObserver {
     final low = stock <= val(item['low']);
     final accent = c.isDark ? mint : pine;
     final danger = Theme.of(c).colorScheme.error;
-    final per = packSize(item);
-    final carton = val(item['salePer']);
     final unit = item['unit']?.toString() ?? 'حبة';
-    final sizes = <int, String>{
-      1: unit,
-      if (per > 1) per: '${_packName(item)} × $per',
-      if (carton > 1 && carton != per) carton: 'كرتون × $carton',
-    };
+    final sizes = _saleSizes(item);
     final size = sizes.containsKey(factor) ? factor : null;
     final qty = (size ?? 0) * count;
     final canSell = s.opened && !s.busy && !expired && sale > 0 && qty > 0 &&

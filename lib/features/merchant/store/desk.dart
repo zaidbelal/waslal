@@ -246,7 +246,9 @@ Widget _empty(BuildContext c,IconData icon,String title,String detail,
     ]));
 
 Widget _filters(List<String> names,String selected,ValueChanged<String> change) =>
-    SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(children:[
+    SingleChildScrollView(
+      key: const PageStorageKey('store-filter-strip'),
+      scrollDirection:Axis.horizontal,child:Row(children:[
       for(final name in names) Padding(padding:const EdgeInsetsDirectional.only(end:7),
         child:ChoiceChip(label:Text(name),selected:selected==name,onSelected:(_)=>change(name)))
     ]));
@@ -500,7 +502,7 @@ class ShopHome extends ConsumerWidget {
     }
 
     return SafeArea(child: RefreshIndicator(onRefresh: s.refresh, child: ListView(
-      key: PageStorageKey('store-${s.scope}'),
+      key: PageStorageKey('store-scroll:${s.scope}'),
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(18, 18, 18, 36),
       children: [
@@ -658,7 +660,7 @@ class _Page extends ConsumerState<StorePage> {
             child: RefreshIndicator(
                 onRefresh: s.refresh,
                 child: ListView.builder(
-                    key:PageStorageKey('${s.scope}:$k:$filter:${query.isEmpty}'),
+                    key:PageStorageKey('page-scroll:${s.scope}:$k:$filter:${query.isEmpty}'),
                     keyboardDismissBehavior:ScrollViewKeyboardDismissBehavior.onDrag,
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 60),

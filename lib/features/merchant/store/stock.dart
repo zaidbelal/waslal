@@ -14,9 +14,11 @@ String packBalance(RowData i, int n) {
 }
 
 bool _matchCode(RowData i,String raw){
-  final code=digits(raw);
-  if(code.isEmpty)return false;
-  return i['barcode']==code || (i['codes'] is List && (i['codes'] as List).contains(code));
+  final code = _lensCode(raw);
+  if (code.isEmpty) return false;
+  if (_lensCode(i['barcode']?.toString() ?? '') == code) return true;
+  final codes = i['codes'];
+  return codes is List && codes.any((v) => _lensCode(v.toString()) == code);
 }
 
 Widget _photo(RowData item){
@@ -44,6 +46,7 @@ class _IncomingOrders extends ConsumerWidget {
         tile(c,'فواتير تحتاج مراجعة','راجع الرصيد والمرتجعات • ${review.join("، ")}',Icons.warning_amber_rounded,
           color:gold,tap:()=>_inbound(c,shop)),
       if(waiting.isNotEmpty) pane(c,ExpansionTile(
+        key: PageStorageKey('incoming:${shop.scope}'),
         tilePadding:EdgeInsets.zero,leading:const Icon(Icons.local_shipping_outlined,color:mint),
         title:Text('قيد الوصول • ${waiting.length}'),
         subtitle:const Text('تُضاف تلقائيًا عند التسليم، ولا تدخل في رصيد البيع الآن.'),
@@ -110,6 +113,14 @@ Future<void> editStock(BuildContext c, Shop s,
           '${proposedPrice==null && cost > 0 ? "متوسط التكلفة ${money(cost)} • اقتراح قابل للتعديل بإضافة 20% ${money((cost * 120 + 99) ~/ 100)} ر.ي\n" : ""}'
           'الرصيد الحالي ${val(i['qty'])} بالوحدة المفردة. أدخل الفرق فقط، وسالبًا للخصم. الصفر يُبقي الرصيد. حد السعر يخص عبوة وصال، و0 يلغي التنبيه.',
       validate: (v) {
+    final code = digits(v[1]);
+    if (code.isNotEmpty) {
+      if (!RegExp(r'^[A-Za-z0-9_.-]{1,48}$').hasMatch(code)) return 'راجع باركود البيع';
+      if (code != i['barcode'] && s.catalog.any((row) =>
+          row['id'] != i['id'] && _matchCode(row, code))) {
+        return 'الباركود مرتبط بصنف آخر في المخزون';
+      }
+    }
     if (external) {
       final per = int.tryParse(digits(v[9])) ?? 0;
       if (per < 1 || per > 100000) return 'راجع سعة الكرتون';

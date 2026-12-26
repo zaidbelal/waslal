@@ -3,36 +3,22 @@ part of 'shop.dart';
 Future<String?> scan(BuildContext context) async {
   bool read = false;
   return Navigator.push<String>(
-      context,
-      MaterialPageRoute(
-          builder: (c) => Scaffold(
-              appBar: AppBar(title: const Text('مسح باركود الصنف')),
-              body: Stack(fit: StackFit.expand, children: [
-                MobileScanner(
-                    errorBuilder: (_, e, child) => const Center(
-                        child: Text(
-                            'تعذر فتح الكاميرا. تحقق من الإذن أو اكتب الباركود يدويًا.')),
-                    onDetect: (event) {
-                      final code = event.barcodes.firstOrNull?.rawValue?.trim();
-                      if (!read &&
-                          code != null &&
-                          code.isNotEmpty &&
-                          c.mounted &&
-                          ModalRoute.of(c)?.isCurrent == true) {
-                        read = true;
-                        unawaited(HapticFeedback.selectionClick());
-                        Navigator.pop(c, code);
-                      }
-                    }),
-                Center(
-                    child: IgnorePointer(
-                        child: Container(
-                            width: 255,
-                            height: 148,
-                            decoration: BoxDecoration(
-                                border: Border.all(color: mint, width: 3),
-                                borderRadius: BorderRadius.circular(16))))),
-              ]))));
+    context,
+    MaterialPageRoute(
+      builder: (c) => Scaffold(
+        appBar: AppBar(title: const Text('مسح باركود الصنف')),
+        body: SafeArea(child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: _LensCamera(onRead: (code) {
+            if (read || !c.mounted || ModalRoute.of(c)?.isCurrent != true) return;
+            read = true;
+            unawaited(HapticFeedback.selectionClick());
+            Navigator.pop(c, code);
+          }),
+        )),
+      ),
+    ),
+  );
 }
 
 class Register extends StatefulWidget {
@@ -91,6 +77,10 @@ class _RegisterState extends State<Register> {
     }
     final n = (basket[key] ?? 0) + delta;
     if (n>100000) {toast(context,'الحد الأقصى 100,000 وحدة للصنف');return false;}
+    if (delta > 0 && (_expiryDays(item) ?? 0) < 0) {
+      toast(context, 'راجع صلاحية ${item["name"]} قبل البيع');
+      return false;
+    }
     if (delta > 0 && val(item['price']) <= 0) {
       toast(context, 'حدّد سعر بيع الصنف في المخزون أولًا');
       return false;
@@ -121,10 +111,12 @@ class _RegisterState extends State<Register> {
     }
   }
 
-  Future<void> pickUnits(RowData item, {int pieces=0, int packs=0, bool editing=false}) async {
+  Future<void> pickUnits(RowData item, {int pieces=0, int packs=0, bool editing=false, String? scannedCode}) async {
     if (saving || !s.opened || s.busy) return;
     final g=s.generation, shift=s.shift['id'], id=item['id'];
     final per=packSize(item), price=val(item['price']);
+    final options = _saleSizes(item);
+    final scanned = scannedCode == null ? null : _scannedUnits(item, scannedCode);
     final reserved=editing?0:(basket[id]??0);
     final left=s.available(item)-reserved;
     if (price<=0) {
@@ -152,15 +144,16 @@ class _RegisterState extends State<Register> {
     final qty=await showModalBottomSheet<int>(
       context:context,isScrollControlled:true,useSafeArea:true,showDragHandle:true,
       builder:(ctx){
-        int factor=packs>0?per:1;
-        String text=packs>0?'$packs':pieces>0?'$pieces':'';
+        final ambiguous = scannedCode != null && scanned == null && options.length > 1;
+        int factor=scanned ?? (ambiguous ? 0 : packs>0?per:1);
+        String text=scanned != null ? '1' : packs>0?'$packs':pieces>0?'$pieces':'';
         int extra=packs>0?pieces:0;
         int revision=0;
         return StatefulBuilder(builder:(ctx,update){
           final count=int.tryParse(digits(text))??0;
           final n=count*factor+extra;
           final allowed=math.min(left,100000-reserved);
-          final ok=count>0 && n<=allowed;
+          final ok=factor>0 && count>0 && n<=allowed;
           final value=val(item['value']), stock=val(item['qty']);
           final estimated=stock>0 && ok?
               ((BigInt.from(value)*BigInt.from(n)+BigInt.from(stock~/2))~/BigInt.from(stock)).toInt():cost*n;
@@ -186,13 +179,18 @@ class _RegisterState extends State<Register> {
                 IconButton(tooltip:'إلغاء',onPressed:()=>Navigator.pop(ctx),icon:const Icon(Icons.close))
               ]),
               const SizedBox(height:12),
+              if (factor == 0) const Text('اختر وحدة البيع لهذا الرمز أولًا'),
               Wrap(spacing:10,children:[
-                ChoiceChip(label:Text('${item["unit"]} • ${money(price)} ر.ي'),selected:factor==1,onSelected:(_)=>unit(1)),
-                if(per>1) ChoiceChip(label:Text('${_packName(item)} × $per • ${money(price*per)} ر.ي'),
-                  selected:factor==per,onSelected:(_)=>unit(per))
+                for (final option in options.entries)
+                  ChoiceChip(
+                    label: Text('${option.value} • ${money(price * option.key)} ر.ي'),
+                    selected: factor == option.key,
+                    onSelected: (_) => unit(option.key),
+                  ),
               ]),
               if(s.own) Text('متوسط شراء الوحدة ${money(cost)} ر.ي',style:TextStyle(color:ctx.textSecondary)),
               const SizedBox(height:12),
+              if (factor > 0) ...[
               Row(children:[
                 IconButton.filled(tooltip:'زيادة',onPressed:n+factor<=allowed?()=>setCount(count+1):null,
                   icon:const Icon(Icons.add_rounded)),
@@ -221,6 +219,7 @@ class _RegisterState extends State<Register> {
                 Text(count==0?'أدخل كمية أكبر من صفر':'الكمية تتجاوز المتاح أو حد الفاتورة',style:TextStyle(color:Theme.of(ctx).colorScheme.error)),
               const SizedBox(height:14),
               action(editing?'حفظ الكمية':'إضافة إلى الفاتورة',editing?Icons.check:Icons.add_shopping_cart_rounded,ok?()=>Navigator.pop(ctx,n):null),
+              ],
               if(s.own) TextButton(onPressed:()=>Navigator.pop(ctx,-1),child:const Text('تعديل سعر البيع')),
             ])));
         });
@@ -228,7 +227,9 @@ class _RegisterState extends State<Register> {
 
     if(!mounted || qty==null || !s.valid(g) || !s.opened || s.shift['id']!=shift) return;
     final current=s.catalog.where((i)=>i['id']==id).firstOrNull;
-    if(current==null || val(current['price'])!=price || packSize(current)!=per) {
+    if(current==null || val(current['price'])!=price || packSize(current)!=per ||
+        (scannedCode != null && (!_matchCode(current, scannedCode) ||
+            _scannedUnits(current, scannedCode) != scanned))) {
       toast(context,'تغير الصنف، راجع السعر والعبوة مجددًا');
       return;
     }
@@ -252,7 +253,7 @@ class _RegisterState extends State<Register> {
         if(item!=null && mounted && s.valid(g)){
           search.clear();
           setState(()=>query='');
-          await pickUnits(item);
+          await pickUnits(item, scannedCode: code);
         }
         return;
       }
@@ -285,7 +286,10 @@ class _RegisterState extends State<Register> {
             TextField(decoration:const InputDecoration(hintText:'ابحث باسم المنتج'),onChanged:(v)=>update(()=>term=v)),
             Expanded(child:ListView.builder(itemCount:visible.length,itemBuilder:(_,index){
               final i=visible[index];
-              return ListTile(leading:_photo(i),title:Text(i['name']),subtitle:Text('${packBalance(i,s.available(i))} • ${money(i["price"])} ر.ي'),
+              final pack = packSize(i);
+              final hint = pack > 1 ? '${_packName(i)} × $pack • ' : '';
+              return ListTile(leading:_photo(i),title:Text(i['name']),
+                subtitle:Text('$hint${packBalance(i,s.available(i))} • ${money(i["price"])} ر.ي'),
                 onTap:()=>Navigator.pop(ctx,i));
             }))
           ])));
@@ -381,6 +385,10 @@ class _RegisterState extends State<Register> {
     if (credit && s.roles['credit'] != true) return;
     final shift = s.shift['id'];
     final store = s.scope;
+    if (items.any((i) => (_expiryDays(i) ?? 0) < 0)) {
+      toast(context, 'تحتوي الفاتورة على صنف منتهي الصلاحية. راجع الأصناف قبل الدفع.');
+      return;
+    }
     if (items.length != basket.length ||
         items.any((i) => basket[i['id']]! > s.available(i))) {
       toast(context, 'راجع الكميات المتوفرة أولًا');
@@ -459,6 +467,10 @@ class _RegisterState extends State<Register> {
       final live={for(final i in s.catalog)i['id']:i};
       for(final item in items){
         final latest=live[item['id']];
+        if (latest != null && (_expiryDays(latest) ?? 0) < 0) {
+          toast(context, 'راجع صلاحية ${latest["name"]} قبل البيع');
+          return;
+        }
         if(latest==null || latest['price']!=item['price'] ||
             basket[item['id']]!>s.available(latest) || !s.opened){
           toast(context,'تغيّر السعر أو الرصيد. راجع الفاتورة قبل التأكيد.');
@@ -637,6 +649,7 @@ class _RegisterState extends State<Register> {
                                 c,
                                 i['name'],
                                 '${money(i['price'])} ر.ي / ${i['unit']}  •  ${packBalance(i,s.available(i))}' +
+                                    ((_expiryDays(i) ?? 0) < 0 ? '\nانتهت الصلاحية' : '') +
                                     (qty > 0
                                         ? '\nالمجموع ${money(qty * val(i['price']))} ر.ي'
                                         : ''),

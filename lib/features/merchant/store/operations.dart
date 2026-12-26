@@ -217,7 +217,9 @@ Future<void> _annual(BuildContext c,Shop s) async {
           line(ctx,'بعد المصاريف','${money(result)} ر.ي',accent:result>=0?mint:gold),
           for(final m in months)
             if(y<now || val(m['month'])<=DateTime.parse(s.today).month)
-              ExpansionTile(title:Text('شهر ${m['month']}'),trailing:Text('${money(net(m))} ر.ي'),
+              ExpansionTile(
+                key: PageStorageKey('month:${s.scope}:$y:${m["month"]}'),
+                title:Text('شهر ${m['month']}'),trailing:Text('${money(net(m))} ر.ي'),
                 children:[
                   line(ctx,'المبيعات',money(m['sales'])),
                   line(ctx,'تكلفة البضاعة',money(m['cost'])),
@@ -298,6 +300,8 @@ class _Today extends StatelessWidget {
   Widget build(BuildContext c) {
     final items = hints(s);
     return ExpansionTile(
+      // Never read the enclosing list's scroll offset as an expanded flag.
+      key: PageStorageKey('today:${s.scope}'),
       leading: const Icon(Icons.insights_outlined), title: const Text('ملخص اليوم'),
       subtitle: const Text('المبيعات وتنبيهات متجرك'),
       children: [for(final x in items) tile(c,x.title,x.text,x.icon,tap:()=>go(c,x.page))],

@@ -72,7 +72,9 @@ class _LensCameraState extends State<_LensCamera> {
   }
 
   void detect(BarcodeCapture capture) {
-    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+    if (!mounted || !TickerMode.of(context) ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
+        ModalRoute.of(context)?.isCurrent != true) return;
     final codes = <String>{
       for (final b in capture.barcodes)
         if ((b.rawValue ?? '').trim().isNotEmpty) digits(b.rawValue!),

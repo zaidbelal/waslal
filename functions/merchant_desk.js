@@ -72,28 +72,34 @@ module.exports=function shopModule({db,contentId}) {
      const p=products.get(i.product);
      if(!p)continue;
      const variants=Array.isArray(p.variants)?p.variants:[];
-     const v=variants.find(x=>x.id===i.variant);
+     const v=i.variant && i.variant!=="base_default" ?
+       variants.find(x=>x && String(x.id||x.label||"").trim()===i.variant) : null;
      if(i.variant&&i.variant!=="base_default"&&!v)continue;
-     const units=Array.isArray(v?.units)?v.units:(v?[]:(Array.isArray(p.units)?p.units:[]));
+     const source=v?v.units:p.units;
+     const units=Array.isArray(source)?source.filter(x=>x && typeof x==="object"):[];
      const u=units.find(x=>Number(x.qty)===i.per&&x.label===i.pack);
      const capacity=Number(v?.items_per_carton??p.items_per_carton);
      i.salePer=Number.isSafeInteger(capacity)&&capacity>1&&capacity<=100000?capacity:1;
      const image=[u?.image_url,v?.image_url,p.image_url].find(x=>typeof x==="string"&&/^https:\/\//i.test(x));
      i.image=image||"";
-     i.codes=[...new Set([v?.barcode,p.barcode,u?.barcode,
-       ...units.filter(x=>[1,i.per,i.salePer].includes(Number(x.qty))).map(x=>x.barcode)]
-       .map(x=>String(x??"").trim()).filter(x=>/^[A-Za-z0-9_.-]{1,48}$/.test(x)))];
-     // Only an explicit unit barcode can decide how many pieces to scan.
-     // A product-level code may refer to a carton or to a single unit.
-     i.scanUnits=[];
-     for(const code of i.codes){
-       const sizes=new Set(units.filter(x=>String(x.barcode??"").trim()===code).map(x=>Number(x.qty)));
-       if(sizes.size!==1)continue;
-       const [qty]=sizes;
-       if(Number.isSafeInteger(qty)&&qty>0&&qty<=100000&&[1,i.per,i.salePer].includes(qty)){
-         i.scanUnits.push({code,qty});
-       }
+     // A base SKU's barcode must not select a different size or flavour.
+     const clean=x=>String(x??"").trim();
+     const validCode=x=>/^[A-Za-z0-9_.-]{1,48}$/.test(x);
+     const primary=clean(v?v.barcode:p.barcode);
+     const codes=new Set(validCode(primary)?[primary]:[]);
+     const mappings=new Map();
+     for(const unit of units){
+       const code=clean(unit.barcode);
+       if(!validCode(code))continue;
+       codes.add(code);
+       const qty=Number(unit.qty);
+       if(!Number.isSafeInteger(qty)||qty<1||qty>100000)continue;
+       // Preserve alternatives when a barcode was assigned to multiple sizes.
+       // The app will require an explicit choice for that code.
+       mappings.set(code+":"+qty,{code,qty,label:clean(unit.label).slice(0,48)});
      }
+     i.codes=[...codes];
+     i.scanUnits=[...mappings.values()];
    }
    return items;
  }
