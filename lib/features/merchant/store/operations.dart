@@ -285,8 +285,6 @@ class _ProfitPanelState extends State<_ProfitPanel> {
             [for(final e in figures.entries)'${e.key}    ${e.value} ر.ي','قيمة المخزون الحالي   ${money(value)} ر.ي'])),
         if(val(s.data['deskVersion'])>=2)
           ActionChip(label:const Text('التقرير السنوي'),onPressed:s.offline?null:()=>_annual(c,s)),
-        ActionChip(label:const Text('اسأل زازا'),avatar:const Icon(Icons.graphic_eq),
-          onPressed:()=>openZaza(c,s,voice:true)),
       ]),
       const SizedBox(height:14),
     ]);

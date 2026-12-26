@@ -2,7 +2,6 @@
 
     <!-- الإنترنت والاتصال الشبكي -->
     <uses-permission android:name="android.permission.INTERNET"/>
-    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
 
     <!-- إيقاظ المعالج لاستقبال إشعارات النظام والتطبيق مغلق تماماً -->
@@ -91,8 +90,6 @@
 
     <!-- حزم وتطبيقات النظام الخارجية المسموح بفتحها (الملاحة، الاتصال، مشاركة الفواتير، ورسائل تذكير الدفتر) -->
     <queries>
-        <intent><action android:name="android.speech.RecognitionService"/></intent>
-        <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
         <!-- 💬 دعم إرسال تذكيرات الديون عبر واتساب العادي وواتساب الأعمال في أندرويد 11 فما فوق -->
         <intent>
             <action android:name="android.intent.action.VIEW" />

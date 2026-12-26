@@ -43,14 +43,10 @@
 	<!-- ═══════════════════════════════════════════
 	     إذن الكاميرا ومكتبة الصور — الباركود، الفواتير، وصور المنتجات
 	════════════════════════════════════════════ -->
-	<key>NSMicrophoneUsageDescription</key>
-	<string>يستخدم وصال الميكروفون عند تشغيل زازا لسماع طلبك فقط.</string>
-	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>تحويل طلبك الصوتي إلى نص لتنفيذ أوامرك داخل وصال. قد تتطلب خدمة الجهاز اتصالاً بالإنترنت.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>لفتح دفتر متجرك وحماية أرصدة العملاء.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>يحتاج تطبيق وصًال للكاميرا لمسح باركود المنتجات لإضافتها للسلة والتقاط صور الفواتير والمنتجات.</string>
+	<string>يحتاج تطبيق وصًال للكاميرا لمسح الباركود في عدسة وصال والكاشير والتسوّق والتقاط صور الفواتير والمنتجات.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>يحتاج تطبيق وصًال للوصول إلى الصور لرفع ومشاركة صور الفواتير والمنتجات.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
